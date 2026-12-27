@@ -36,7 +36,7 @@ Build an agentic animation and video production studio. A single creative brief 
 
 ## Verification and known limitations
 
-- GitHub Actions run 52109001399 passed on the current main commit. Python compile/import, application smoke tests, browser JavaScript syntax, FFmpeg video/audio/subtitle mastering integration, and Blender 5 environment, character, Scene Studio and prop-interaction/handoff smoke tests all passed.
+- GitHub Actions run 52109001399 passed on pipeline commit `bcdd64b7cada5661c31fdca9b84ef8d42bcbd0b0` (the subsequently committed README/progress changes do not alter application code). Python compile/import, application smoke tests, browser JavaScript syntax, FFmpeg video/audio/subtitle mastering integration, and Blender 5 environment, character, Scene Studio and prop-interaction/handoff smoke tests all passed.
 - The FFmpeg integration test verifies a final MP4 contains video, audio and an embedded subtitle stream, with an accompanying SRT file.
 - No full production has yet been run inside the user's personal Kaggle session. A passing GitHub CI run is a code/renderer check, not proof of the time, resource and quality limits of a full episode.
 - The default renderer is low-poly/stylised 3D at previs geometry fidelity. This is not yet a full 2D drawing/rigging pipeline, photoreal generative video, deforming character animation, finger-level interaction, or phoneme-accurate lip-sync.
