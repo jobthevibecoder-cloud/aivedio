@@ -153,10 +153,10 @@ Return this JSON structure:
  "title":"...", "logline":"...", "premise":"...", "themes":["..."], "tone":"...",
  "series_bible":{{"world":"...","central_conflict":"...","season_arc":"...","visual_language":"...","continuity_rules":["..."]}},
  "characters":[{{"name":"...","role":"...","age_range":"...","visual_description":"...","personality":"...","motivation":"...","voice_notes":"...","continuity_rules":["..."]}}],
- "locations":[{{"name":"...","description":"...","lighting_mood":"...","reusable_elements":["..."]}}],
+ "locations":[{{"name":"...","environment_type":"home|gym|shop|school|office|medical|street|warehouse|interior","description":"Detailed, physically buildable set description: architecture, floor and wall materials, layout, doors, windows, fixed furniture, background and foreground zones.","lighting_mood":"time of day, practical light sources, colour temperature and emotional atmosphere","reusable_elements":["5-8 specific, story-relevant objects or architectural details that should recur consistently"]}}],
  "episodes":[{{"number":1,"title":"...","logline":"...","summary":"...","key_beats":["..."],"cliffhanger":"..."}}]
 }}
-Return exactly {project['episode_count']} episodes. Preserve names and character designs. Each episode must advance the overall season arc. Do not copy existing films, shows or protected characters.
+Return exactly {project['episode_count']} episodes. Preserve names and character designs. Make location descriptions visually specific and consistent; avoid generic phrases such as 'a room' or 'a street'. Each location must have a stable environment_type, 5-8 identifiable reusable elements, a clear floor plan, architectural details and a motivated lighting mood. Each episode must advance the overall season arc. Do not copy existing films, shows or protected characters.
 """
     plan = make_json(system, user)
     eps = plan.get("episodes")
@@ -196,7 +196,7 @@ Return JSON:
  }}],
  "continuity_notes":["..."]
 }}
-Create enough material for the target duration. Include 2-5 shots per scene. Do not invent new recurring characters or locations without a story reason.
+Create enough material for the target duration. Include 2-5 shots per scene. In each shot, describe the set details visible in frame and how the characters use nearby furniture or props. Respect the approved environment design and location reusable elements. Do not invent new recurring characters or locations without a story reason.
 """
     episode = make_json(system, user)
     if not isinstance(episode.get("scenes"), list) or not episode["scenes"]:
@@ -292,7 +292,11 @@ def render_previs(project: dict[str, Any], episode_path: Path):
     out.mkdir(parents=True, exist_ok=True)
     episode = json.loads(episode_path.read_text(encoding="utf-8"))
     manifest = out / "render_manifest.json"
-    write_json(manifest, {"episode": episode, "aspect_ratio": project.get("aspect_ratio", "9:16")})
+    write_json(manifest, {
+        "episode": episode,
+        "aspect_ratio": project.get("aspect_ratio", "9:16"),
+        "locations": project.get("locations", []),
+    })
     script = ROOT / "blender" / "render_previs.py"
     proc = subprocess.run([blender, "--background", "--python", str(script), "--", "--manifest", str(manifest), "--output", str(out)],
                           capture_output=True, text=True, timeout=3600)

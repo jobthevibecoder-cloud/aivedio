@@ -14,7 +14,7 @@ This is the first MVP foundation:
 - NVIDIA OpenAI-compatible API adapter with configurable model IDs.
 - Story-to-series planning and episode screenplay/shot breakdown.
 - Project manifests and checkpointed production jobs.
-- Blender availability detection and a first low-poly previs renderer.
+- Blender availability detection and a low-poly previs renderer with reusable procedural home, gym, shop, school, office, medical, street, warehouse and generic-interior sets.
 - FFmpeg-based assembly helpers and optional local speech tooling.
 
 The first release is deliberately a **planning + previs vertical slice**, not a claim that a single prompt already produces broadcast-quality animation. Advanced character rigging, lip-sync, high-quality generative video, music licensing and social publishing will be added as separate engines.
