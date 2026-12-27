@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 from mcp.server import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from app.scene_studio import SceneSpecError, validate_scene_spec
+from app.audio_engine import assemble_final_video, prepare_episode_audio
 
 ROOT = Path(__file__).resolve().parents[1]
 HOME = Path(os.getenv("VIDEO_PRODUCER_HOME", "/kaggle/working/.video_producer" if Path("/kaggle/working").exists() else str(Path.home() / ".video_producer")))
@@ -193,11 +194,18 @@ Return JSON:
    "dialogue":[{{"character":"...","line":"...","emotion":"...","delivery":"..."}}],
    "shots":[{{"shot_number":1,"shot_type":"wide|medium|close-up|over-the-shoulder|insert",
      "camera_movement":"static|push-in|pan|tracking|handheld","camera_angle":"...",
-     "visual_description":"...","character_action":"...","performances":[{{"character":"...","action":"idle|talk|walk|sit|point|reach|wave|react|listen","gesture":"...","facial_expression":"neutral|happy|sad|angry|surprised|worried|determined","gaze":"...","intensity":0.7}}],"duration_seconds":3,"mood":"..."}}]
+     "visual_description":"...","character_action":"...","performances":[{{"character":"...","action":"idle|talk|walk|sit|point|reach|wave|react|listen|pick up|put down|carry|phone|turn|kneel","gesture":"...","facial_expression":"neutral|happy|sad|angry|surprised|worried|determined","gaze":"...","intensity":0.7}}],
+     "dialogue":[{{"character":"...","line":"Exact dialogue spoken during this shot","emotion":"...","delivery":"..."}}],
+     "props":[{{"name":"...","type":"paper|phone|cup|backpack|book|box|ball|generic","position":[1.1,-0.15,0.78],"color":"..."}}],
+     "interactions":[{{"character":"...","prop":"...","action":"pick_up|put_down|hold|read|use_phone|hand_over|open|close|throw","hand":"R","start_frame":6,"end_frame":26,"end_position":[1.0,0.0,0.7]}}],
+     "blocking":[{{"character":"...","position":[0.0,0.0,0.0],"rotation":0}}],
+     "camera_path":[{{"frame":1,"position":[0,-9,3.4],"target":[0,0,1.35]}}],
+     "duration_seconds":4,"mood":"..."}}]
+   ,"sound_design":[{{"type":"ambience|foley|transition","prompt":"One concise original sound-design cue for this scene."}}]
  }}],
  "continuity_notes":["..."]
 }}
-Create enough material for the target duration. Include 2-5 shots per scene. In each shot, describe the set details visible in frame and how the characters use nearby furniture or props. Respect the approved environment design and location reusable elements. Add one performances entry for every visible character; select an action from the supported list, and give a concise gesture, facial expression, gaze direction and intensity between 0 and 1. Match the performance to the action and dialogue rather than assigning everyone the same movement. Do not invent new recurring characters or locations without a story reason.
+Create enough material for the target duration. Include 2-5 shots per scene. In each shot, describe the set details visible in frame and how characters use furniture and props. Respect approved environments and reusable elements. Add one performance per visible character. Name props explicitly whenever anyone touches or carries one, and use the interactions array for pick-ups, putting objects down, reading, phone use, handoffs, opening and closing. Keep prop names identical between props and interactions. Use positions in metres relative to the shot staging area and keep props near the actors. Put exact spoken lines in shot.dialogue while preserving scene.dialogue as canonical screenplay dialogue. Add one original ambience or Foley cue in sound_design; never reference existing songs or copyrighted recordings. Use a few deliberate camera key positions. Match actions and dialogue to character performance. Do not invent recurring characters or locations without a story reason.
 """
     episode = make_json(system, user)
     if not isinstance(episode.get("scenes"), list) or not episode["scenes"]:
@@ -273,7 +281,48 @@ async def run_job(job: dict[str, Any]):
             result = await asyncio.to_thread(render_previs, project, episode_path)
             result = record_preview(project, int(job["episode_number"]), result)
             update_job(job, "completed", 100, "Previs ready", "Blender previs video assembled.", result)
+        elif job["kind"] == "full_production":
+            if not project.get("plan"):
+                update_job(job, "running", 5, "Story development", "Building the series bible, cast, locations and episode slate from the brief.")
+                plan = await asyncio.to_thread(create_series_plan, project)
+                project["title"] = plan.get("title") or project["title"]
+                project["plan"] = plan
+                project["series_bible"] = plan.get("series_bible", {})
+                project["characters"] = plan.get("characters", [])
+                project["locations"] = plan.get("locations", [])
+                project["episodes"] = [
+                    {"number": int(ep.get("number", i + 1)), "title": ep.get("title", f"Episode {i+1}"),
+                     "status": "outlined", "logline": ep.get("logline", ""), "cliffhanger": ep.get("cliffhanger", "")}
+                    for i, ep in enumerate(plan.get("episodes", []))
+                ]
+                project["status"] = "planned"
+                save_project(project)
+            start_number = int(job["episode_number"]) if job.get("episode_number") else 1
+            end_number = start_number if job.get("episode_number") else int(project["episode_count"])
+            total = max(1, end_number - start_number + 1)
+            results = []
+            for offset, number in enumerate(range(start_number, end_number + 1)):
+                base = 12 + int(offset * 82 / total)
+                span = max(5, int(82 / total))
+                project = load_project(job["project_id"])
+                existing = next((item for item in project.get("final_videos", [])
+                                 if int(item.get("episode_number", 0)) == number
+                                 and (project_path(project["id"]) / item.get("relative_path", "")).is_file()), None)
+                if existing:
+                    update_job(job, "running", min(94, base + span), "Checkpoint recovered",
+                               f"Episode {number} already has a final render; reusing its checkpoint.")
+                    results.append({"episode_number": number, "final_video": existing, "reused_checkpoint": True})
+                    continue
+                project, result = await produce_episode_end_to_end(project, number, job, base, span)
+                results.append(result)
+            project = load_project(job["project_id"])
+            project["status"] = "completed"
+            save_project(project)
+            update_job(job, "completed", 100, "Production complete",
+                       f"Finished end-to-end production for {len(results)} episode(s): screenplay, animation, voice, sound and final edit.",
+                       {"project_id": project["id"], "episodes": results, "final_videos": project.get("final_videos", [])})
         elif job["kind"] == "scene_build":
+
             scene_id = str(job.get("scene_id") or "")
             for index, item in enumerate(project.get("scene_builds", [])):
                 if item.get("scene_id") == scene_id:
@@ -315,7 +364,7 @@ def start_job(project_id: str, kind: str, episode_number: int | None = None, sce
     asyncio.create_task(run_job(job))
     return job
 
-def render_previs(project: dict[str, Any], episode_path: Path):
+def render_previs(project: dict[str, Any], episode_path: Path, audio_manifest_path: Path | None = None):
     blender, ffmpeg = shutil.which("blender"), shutil.which("ffmpeg")
     if not blender: raise RuntimeError("Blender is not installed in this Kaggle runtime.")
     if not ffmpeg: raise RuntimeError("FFmpeg is not installed in this Kaggle runtime.")
@@ -323,11 +372,15 @@ def render_previs(project: dict[str, Any], episode_path: Path):
     out.mkdir(parents=True, exist_ok=True)
     episode = json.loads(episode_path.read_text(encoding="utf-8"))
     manifest = out / "render_manifest.json"
+    audio_timing = {}
+    if audio_manifest_path and Path(audio_manifest_path).is_file():
+        audio_timing = json.loads(Path(audio_manifest_path).read_text(encoding="utf-8"))
     write_json(manifest, {
         "episode": episode,
         "aspect_ratio": project.get("aspect_ratio", "9:16"),
         "locations": project.get("locations", []),
         "characters": project.get("characters", []),
+        "audio_timing": {"shot_durations": audio_timing.get("shot_durations", [])},
     })
     script = ROOT / "blender" / "render_previs.py"
     proc = subprocess.run([blender, "--background", "--python-exit-code", "1", "--python", str(script), "--", "--manifest", str(manifest), "--output", str(out)],
@@ -342,8 +395,75 @@ def render_previs(project: dict[str, Any], episode_path: Path):
     merge = subprocess.run([ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(concat), "-c", "copy", str(video)],
                            capture_output=True, text=True, timeout=900)
     if merge.returncode: raise RuntimeError((merge.stderr or merge.stdout)[-3000:] or "FFmpeg failed.")
+    timeline = out / "render_timeline.json"
+    if not timeline.is_file():
+        raise RuntimeError("Blender did not save the rendered shot timeline.")
     return {"video": str(video), "relative_path": video.relative_to(project_path(project["id"])).as_posix(),
-            "size_bytes": video.stat().st_size, "clips": len(clips)}
+            "size_bytes": video.stat().st_size, "clips": len(clips), "timeline_path": str(timeline)}
+
+
+
+def record_final_video(project: dict[str, Any], number: int, result: dict[str, Any]):
+    relative = Path(result["video"]).relative_to(project_path(project["id"])).as_posix()
+    record = {
+        "episode_number": number,
+        "relative_path": relative,
+        "media_url": "/api/projects/" + project["id"] + "/media/" + relative,
+        "captions_url": "/api/projects/" + project["id"] + "/media/" + Path(result["captions"]).relative_to(project_path(project["id"])).as_posix(),
+        "duration_seconds": result.get("duration_seconds", 0),
+        "size_bytes": result.get("size_bytes", 0),
+        "speech_count": result.get("speech_count", 0),
+        "sound_effect_count": result.get("sound_effect_count", 0),
+        "audio_warnings": result.get("audio_warnings", []),
+        "created_at": utc(),
+    }
+    finals = [item for item in project.get("final_videos", []) if int(item.get("episode_number", 0)) != number]
+    finals.append(record)
+    project["final_videos"] = sorted(finals, key=lambda item: int(item.get("episode_number", 0)))
+    for item in project.get("episodes", []):
+        if int(item.get("number", 0)) == number:
+            item["status"] = "completed"
+            item["final_video_url"] = record["media_url"]
+    save_project(project)
+    return record
+
+
+async def produce_episode_end_to_end(project: dict[str, Any], number: int, job: dict[str, Any], progress_base: int, progress_span: int):
+    episode_path = project_path(project["id"]) / "episodes" / f"episode_{number:02d}.json"
+    if not episode_path.is_file():
+        update_job(job, "running", progress_base, "Screenwriting", f"Writing episode {number} screenplay and shot plan.")
+        episode = await asyncio.to_thread(create_episode, project, number)
+        save_episode(project, number, episode)
+        project = load_project(project["id"])
+    else:
+        episode = json.loads(episode_path.read_text(encoding="utf-8"))
+
+    render_dir = project_path(project["id"]) / "renders" / f"episode_{number:02d}"
+    audio_dir = render_dir / "audio"
+    update_job(job, "running", progress_base + max(1, int(progress_span * 0.12)),
+               "Voice and sound design", f"Generating dialogue, captions, Foley and original underscore for episode {number}.")
+    audio_manifest = await asyncio.to_thread(prepare_episode_audio, project, episode, audio_dir)
+    audio_manifest_path = audio_dir / "audio_manifest.json"
+
+    update_job(job, "running", progress_base + max(2, int(progress_span * 0.28)),
+               "Character animation and Blender", f"Rendering animated shots and timed interactions for episode {number}.")
+    render_result = await asyncio.to_thread(render_previs, project, episode_path, audio_manifest_path)
+
+    update_job(job, "running", progress_base + max(3, int(progress_span * 0.82)),
+               "Final edit and mastering", f"Editing shots, dialogue, Foley, captions and music for episode {number}.")
+    final_path = render_dir / f"episode_{number:02d}_final.mp4"
+    final_result = await asyncio.to_thread(
+        assemble_final_video,
+        Path(render_result["video"]), final_path, audio_manifest_path,
+        Path(render_result["timeline_path"]), project.get("aspect_ratio", "9:16"),
+    )
+    project = load_project(project["id"])
+    record_preview(project, number, render_result)
+    project = load_project(project["id"])
+    final_record = record_final_video(project, number, final_result)
+    return project, {"episode_number": number, "final_video": final_record, "audio": audio_manifest,
+                     "render": render_result}
+
 
 def scene_build_folder(project_id: str, scene_id: str) -> Path:
     if not re.fullmatch(r"[a-f0-9]{10,16}", scene_id or ""):
@@ -605,7 +725,7 @@ def engine_status():
     except Exception:
         gpu = {"available": False, "name": None}
     return {"gpu": gpu, "blender": shutil.which("blender"), "ffmpeg": shutil.which("ffmpeg"),
-            "piper": shutil.which("piper")}
+            "piper": shutil.which("piper"), "espeak": shutil.which("espeak-ng") or shutil.which("espeak")}
 
 def trend_items(geo="KE"):
     url = "https://trends.google.com/trending/rss?geo=" + re.sub("[^A-Z]", "", (geo or "KE").upper())[:2]
@@ -648,6 +768,9 @@ AGENT_TOOL_DEFINITIONS = [
     {"type": "function", "function": {"name": "render_episode_previs",
       "description": "Queue Blender to render a low-poly animated previs for an episode that has a screenplay.",
       "parameters": {"type": "object", "properties": {"episode_number": {"type": "integer", "minimum": 1, "maximum": 30}}, "required": ["episode_number"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "produce_episode",
+      "description": "Run end-to-end production from the brief through screenplay, rig animation, props and interactions, dialogue voice, Foley, original underscore, captions, final MP4 mastering and project checkpoints. Omit episode_number to produce the full selected slate.",
+      "parameters": {"type": "object", "properties": {"episode_number": {"type": "integer", "minimum": 1, "maximum": 30}}, "additionalProperties": False}}},
     {"type": "function", "function": {"name": "inspect_scene_workspace",
       "description": "Inspect custom scene builds and reusable assets for the current production.",
       "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
@@ -803,6 +926,15 @@ def mcp_render_episode_previs(project_id: str, episode_number: int) -> str:
     return json.dumps({"status": "rendered", **result}, ensure_ascii=False)
 
 @mcp_server.tool()
+def mcp_produce_episodes(project_id: str, episode_number: int | None = None) -> str:
+    """Queue end-to-end production for one episode or the entire selected project slate."""
+    project = load_project(project_id)
+    if episode_number is not None and not 1 <= episode_number <= int(project["episode_count"]):
+        raise ValueError("Episode number is outside this production's episode range.")
+    job = start_job(project_id, "full_production", episode_number)
+    return json.dumps({"queued": True, "job": job}, ensure_ascii=False)
+
+@mcp_server.tool()
 def mcp_read_episode_screenplay(project_id: str, episode_number: int) -> str:
     """Read the saved screenplay and shot breakdown for one episode."""
     path = project_path(project_id) / "episodes" / f"episode_{episode_number:02d}.json"
@@ -880,7 +1012,9 @@ def health():
 @app.get("/api/settings")
 def settings():
     s = secrets()
-    return {"model": MODEL, "base_url": BASE_URL, "has_nvidia_key": bool(s["nvidia_api_key"])}
+    return {"model": MODEL, "base_url": BASE_URL, "has_nvidia_key": bool(s["nvidia_api_key"]),
+            "has_elevenlabs_key": bool(s.get("elevenlabs_api_key") or os.getenv("ELEVENLABS_API_KEY")),
+            "voice_engine": "ElevenLabs" if (s.get("elevenlabs_api_key") or os.getenv("ELEVENLABS_API_KEY")) else "eSpeak offline fallback"}
 
 @app.get("/api/models")
 def models():
@@ -900,7 +1034,7 @@ def new_project(data: ProjectCreate):
     project_id = uuid.uuid4().hex[:12]
     project = {**item, "id": project_id, "created_at": utc(), "updated_at": utc(), "status": "draft",
                "plan": None, "series_bible": None, "characters": [], "locations": [], "episodes": [], "assets": [],
-               "scene_builds": [], "asset_library": [], "checkpoints": {}}
+               "scene_builds": [], "asset_library": [], "final_videos": [], "checkpoints": {}}
     folder = project_path(project_id)
     (folder / "episodes").mkdir(parents=True, exist_ok=True)
     (folder / "assets").mkdir(parents=True, exist_ok=True)
@@ -925,6 +1059,24 @@ def project_scene_studio(project_id: str):
 def project_detail(project_id: str):
     try: return load_project(project_id)
     except (FileNotFoundError, ValueError): raise HTTPException(404, "Project not found.")
+
+@app.post("/api/projects/{project_id}/produce")
+def produce_all(project_id: str):
+    try:
+        load_project(project_id)
+        return start_job(project_id, "full_production")
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(404, "Project not found.")
+
+@app.post("/api/projects/{project_id}/episodes/{number}/produce")
+def produce_one(project_id: str, number: int):
+    if not 1 <= number <= 30:
+        raise HTTPException(422, "Episode number must be 1–30.")
+    try:
+        load_project(project_id)
+        return start_job(project_id, "full_production", number)
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(404, "Project not found.")
 
 @app.post("/api/projects/{project_id}/plan")
 def plan(project_id: str):
@@ -1044,6 +1196,12 @@ def execute_agent_tool(name: str, arguments: dict[str, Any], project_id: str) ->
             raise ValueError("Draft the episode screenplay before rendering its previs.")
         job = start_job(project_id, "previs", number)
         return {"queued": True, "job": job, "message": f"Blender previs for episode {number} has been queued."}
+    if name == "produce_episode":
+        number = arguments.get("episode_number")
+        if number is not None and not 1 <= int(number) <= project["episode_count"]:
+            raise ValueError("Episode number is outside this production's episode range.")
+        job = start_job(project_id, "full_production", int(number) if number is not None else None)
+        return {"queued": True, "job": job, "message": "End-to-end production has been queued. The job will checkpoint each finished episode."}
     if name == "inspect_scene_workspace":
         return scene_workspace(project_id)
     if name == "inspect_scene_build":
@@ -1084,7 +1242,7 @@ async def chat(data: ChatRequest):
             context += "\nScene Studio assets: " + json.dumps(scene_workspace(data.project_id), ensure_ascii=False)[:3500]
         system = (
             "You are Video Producer, an experienced AI showrunner and production coordinator. "
-            "You have a controlled creative execution workspace on Kaggle. Use its tools when the user asks to create or modify 3D props, furniture, vehicles, custom objects, environments or complete scenes. Design new story-specific assets rather than limiting yourself to the built-in environment presets. Inspect the scene workspace before reusing or revising prior assets. Build custom assets from the supported primitives or bounded custom meshes, assign materials, compose them into a scene and request a Blender render. The build_scene tool queues execution; never say a scene is finished until its job reports completed. Inspect a saved scene with inspect_scene_build before reusing or revising its assets; then use revise_scene with named replacement/addition/removal specifications. Model-generated Python, shell commands, file paths and arbitrary scripts are not accepted. The execution API deliberately exposes safe declarative geometry operations only. Never claim a task is complete merely because it was queued. Explain the returned job state. The episode previs renderer supports lightweight rigged characters; the Scene Studio supports custom Blender assets and still renders. Full voice generation, music production, phoneme lip-sync and social publishing are not available yet."
+            "You have a controlled creative execution workspace on Kaggle. Use its tools when the user asks to create or modify 3D props, furniture, vehicles, custom objects, environments or complete scenes. Design new story-specific assets rather than limiting yourself to the built-in environment presets. Inspect the scene workspace before reusing or revising prior assets. Build custom assets from the supported primitives or bounded custom meshes, assign materials, compose them into a scene and request a Blender render. The build_scene tool queues execution; never say a scene is finished until its job reports completed. Inspect a saved scene with inspect_scene_build before reusing or revising its assets; then use revise_scene with named replacement/addition/removal specifications. Model-generated Python, shell commands, file paths and arbitrary scripts are not accepted. The execution API deliberately exposes safe declarative geometry operations only. Never claim a task is complete merely because it was queued. Explain the returned job state. The episode previs renderer supports lightweight rigged characters; the Scene Studio supports custom Blender assets and still renders. The full production engine runs one episode or the selected episode slate from a brief: screenplay, timed character animation, prop interactions, ElevenLabs dialogue when configured (eSpeak fallback), optional ElevenLabs SFX v3, original procedural underscore, captions, FFmpeg mastering and resumable checkpoints. The rigs remain stylised rigid-part animation rather than high-end deformation or phoneme-perfect lip-sync; social publishing is disabled."
             + "\n" + skill("asset_builder") + "\n" + skill("environment_designer") + context
         )
         messages = [{"role": "system", "content": system}]
