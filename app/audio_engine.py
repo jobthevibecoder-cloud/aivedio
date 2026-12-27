@@ -16,6 +16,17 @@ import requests
 SAMPLE_RATE = 22050
 DEFAULT_VOICE_ID = "JBFqnCBsd6RMkjVDRZzb"
 TTS_MODEL = os.getenv("ELEVENLABS_TTS_MODEL", "eleven_multilingual_v2")
+
+
+def _speech_model(language: str) -> str:
+    """Use v3 for Swahili, which multilingual v2 does not support."""
+    configured = os.getenv("ELEVENLABS_TTS_MODEL", "").strip()
+    if configured:
+        return configured
+    value = (language or "").lower()
+    if "swahili" in value or "kiswahili" in value:
+        return "eleven_v3"
+    return TTS_MODEL
 SFX_MODEL = "eleven_text_to_sound_v3"
 
 
@@ -108,14 +119,18 @@ def _speech_to_file(text: str, voice_id: str, language: str, output_dir: Path, i
         response = requests.post(
             f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}?output_format=mp3_44100_128",
             headers={"xi-api-key": api_key, "Content-Type": "application/json"},
-            json={"text": safe_text, "model_id": TTS_MODEL},
+            json={
+                "text": safe_text,
+                "model_id": _speech_model(language),
+                **({"language_code": "sw"} if _speech_model(language) == "eleven_v3" and _language_code(language) == "sw" else {}),
+            },
             timeout=180,
         )
         if response.ok:
             mp3 = output_dir / f"dialogue_{index:04d}.mp3"
             mp3.write_bytes(response.content)
             _normalise_wav(mp3, target)
-            return target, "ElevenLabs " + TTS_MODEL
+            return target, "ElevenLabs " + _speech_model(language)
         raise RuntimeError(f"ElevenLabs speech generation failed ({response.status_code}): {response.text[:500]}")
 
     espeak = shutil.which("espeak-ng") or shutil.which("espeak")
