@@ -22,7 +22,7 @@ The production workflow now has a connected first complete vertical slice, imple
 ## Start on Kaggle
 
 1. Open the notebook at notebooks/KAGGLE_LAUNCH.ipynb in Kaggle (or create a notebook and paste the launch cell).
-2. Enable a GPU accelerator for Blender and local audio workloads.
+2. Enable Internet. A GPU accelerator is optional but recommended for faster Blender rendering; CPU-only sessions are supported.
 3. Run the launch cell.
 4. Enter NVIDIA and ngrok credentials at the hidden prompts. Enter an ElevenLabs API key for studio narration and generated sound effects, or leave it blank to use the local eSpeak fallback. Optionally provide a JSON map such as `{"Achieng":"VOICE_ID_1","Malik":"VOICE_ID_2"}` so cast members have distinct voices.
 5. Open the generated public workspace URL, write a brief and select **Create & produce**. The job plans the story, writes the episode(s), renders animation, creates voice/sound, masters the MP4 and checkpoints each completed episode.
@@ -54,7 +54,7 @@ Available MCP tools:
 
 ## Local development
 
-Python 3.11+ is required by the current official MCP Python SDK.
+Python 3.11+ is required by the current official MCP Python SDK. A CUDA-capable GPU is not required; CPU-only sessions can run Blender and FFmpeg, though renders may take longer.
 
     python -m venv .venv
     pip install -r requirements.txt
