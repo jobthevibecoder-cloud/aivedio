@@ -44,7 +44,12 @@ def ensure_dirs():
         path.mkdir(parents=True, exist_ok=True)
 
 def secrets():
-    data = {"nvidia_api_key": os.getenv("NVIDIA_API_KEY", ""), "ngrok_authtoken": os.getenv("NGROK_AUTHTOKEN", "")}
+    data = {
+        "nvidia_api_key": os.getenv("NVIDIA_API_KEY", ""),
+        "ngrok_authtoken": os.getenv("NGROK_AUTHTOKEN", ""),
+        "elevenlabs_api_key": os.getenv("ELEVENLABS_API_KEY", ""),
+        "elevenlabs_voice_map": os.getenv("ELEVENLABS_VOICE_MAP", ""),
+    }
     try:
         saved = json.loads(SECRETS.read_text(encoding="utf-8"))
         for key in data:
