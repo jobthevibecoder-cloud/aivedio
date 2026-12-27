@@ -33,10 +33,10 @@ jobs:
       - name: Install Blender
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y blender
+          sudo apt-get install -y blender libegl1 libegl-mesa0 libgl1-mesa-dri libglx-mesa0
       - name: Build every procedural environment in headless Blender
         run: blender --background --python-exit-code 1 --python tests/blender_environment_smoke.py
       - name: Build and animate reusable character rigs in headless Blender
         run: blender --background --python-exit-code 1 --python tests/blender_character_smoke.py
       - name: Generate a custom scene and save its preview and Blender file
-        run: blender --background --python-exit-code 1 --python tests/blender_scene_studio_smoke.py
+        run: LIBGL_ALWAYS_SOFTWARE=1 blender --background --python-exit-code 1 --python tests/blender_scene_studio_smoke.py
