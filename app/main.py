@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import base64
 import zipfile
 from contextlib import asynccontextmanager
@@ -38,6 +39,10 @@ SECRETS = HOME / "secrets.json"
 MODEL = os.getenv("NVIDIA_MODEL", "nvidia/nemotron-3.5-super-vl-120b-a12b")
 BASE_URL = os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1")
 JOBS: dict[str, dict[str, Any]] = {}
+# Job producers can be invoked from FastAPI sync handlers or MCP worker threads.
+# A dedicated executor gives each queued job its own asyncio event loop and
+# serializes heavy production work on a single Kaggle runtime.
+JOB_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="producer-job")
 
 def ensure_dirs():
     for path in (HOME, PROJECTS, STATE, EXPORTS):
@@ -366,7 +371,7 @@ def start_job(project_id: str, kind: str, episode_number: int | None = None, sce
     job = {"id": uuid.uuid4().hex[:12], "project_id": project_id, "kind": kind, "episode_number": episode_number,
            "scene_id": scene_id, "status": "queued", "progress": 0, "stage": "Queued", "logs": [], "created_at": utc(), "updated_at": utc()}
     update_job(job, message="Production job created.")
-    asyncio.create_task(run_job(job))
+    JOB_EXECUTOR.submit(asyncio.run, run_job(job))
     return job
 
 def render_previs(project: dict[str, Any], episode_path: Path, audio_manifest_path: Path | None = None):
