@@ -34,9 +34,16 @@ Build an agentic animation and video production studio. A single creative brief 
 6. FFmpeg assembles shots, synchronises audio, creates subtitle tracks and exports the final MP4.
 7. The project stores scripts, assets, audio manifests, renders, captions and final-video links; each episode is checkpointed.
 
+## Launcher compatibility fix — 2026-12-27
+
+- Fixed the Kaggle startup failure caused by passing legacy bind_tls=True to pyngrok while it was using ngrok's v3 endpoint API. In this path, pyngrok translated the option into schemes, a field rejected by the v3 endpoint API.
+- The launcher now creates an explicit v3 public endpoint with an HTTP upstream and public binding, uses an isolated v3 ngrok config in the private runtime directory, and restricts that config file to owner-only permissions.
+- Raised the minimum pyngrok version to 9.1.5 and added a regression test that checks the endpoint arguments and ensures the legacy schemes option is absent.
+- GitHub Actions verification for this launcher fix is pending; a live Kaggle tunnel test is still required.
+
 ## Verification and known limitations
 
-- GitHub Actions run 52109001399 passed on pipeline commit `bcdd64b7cada5661c31fdca9b84ef8d42bcbd0b0` (the subsequently committed README/progress changes do not alter application code). Python compile/import, application smoke tests, browser JavaScript syntax, FFmpeg video/audio/subtitle mastering integration, and Blender 5 environment, character, Scene Studio and prop-interaction/handoff smoke tests all passed.
+- GitHub Actions run 52109001399 passed on pipeline commit bcdd64b7cada5661c31fdca9b84ef8d42bcbd0b0 (the subsequently committed README/progress changes do not alter application code). Python compile/import, application smoke tests, browser JavaScript syntax, FFmpeg video/audio/subtitle mastering integration, and Blender 5 environment, character, Scene Studio and prop-interaction/handoff smoke tests all passed.
 - The FFmpeg integration test verifies a final MP4 contains video, audio and an embedded subtitle stream, with an accompanying SRT file.
 - No full production has yet been run inside the user's personal Kaggle session. A passing GitHub CI run is a code/renderer check, not proof of the time, resource and quality limits of a full episode.
 - The default renderer is low-poly/stylised 3D at previs geometry fidelity. This is not yet a full 2D drawing/rigging pipeline, photoreal generative video, deforming character animation, finger-level interaction, or phoneme-accurate lip-sync.
@@ -44,7 +51,7 @@ Build an agentic animation and video production studio. A single creative brief 
 - Social publishing is not implemented.
 
 ## Remaining validation / boundaries
-- Run one short production from a real Kaggle session using the user's NVIDIA credentials; use the optional ElevenLabs key for studio TTS and generated sound effects. Inspect the final MP4, dialogue alignment, captions, audio mix, shot timing, camera staging and character/prop continuity.
+- After the launcher fix passes CI, rerun the Kaggle launcher and confirm the generated HTTPS URL opens the authenticated browser workspace. Then run one short production using the user's NVIDIA credentials and inspect the final MP4, dialogue alignment, captions, audio mix, shot timing, camera staging and character/prop continuity.
 - Check runtime duration, Kaggle session resource limits and any ElevenLabs quota limits with an actual one-episode render.
 - This automated first release supports stylised low-poly 3D, not true 2D hand-drawn animation, photoreal generative video or broadcast-grade character acting. The 2D pipeline remains a future separate renderer.
 - Rigid low-poly rigs do not yet provide detailed finger articulation, deforming skin, motion capture or phoneme-accurate lip-sync; SFX is API-dependent and the original underscore is procedural.
