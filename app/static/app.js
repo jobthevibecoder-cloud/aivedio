@@ -1,8 +1,8 @@
 const $ = id => document.getElementById(id);
-let mode = "story", activeProject = null, history = [], poller = null, lastLog = "";
+let mode = "story", activeProject = null, history = [], poller = null, activeWatchId = null, seenLogKeys = new Set();
 function toast(text){const n=$("toast");n.textContent=text;n.classList.add("show");setTimeout(()=>n.classList.remove("show"),3200)}
 async function api(url,options={}){const r=await fetch(url,{headers:{"Content-Type":"application/json"},...options});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.detail||r.statusText);return d}
-function log(text){const n=document.createElement("div");n.className="log";n.textContent=new Date().toLocaleTimeString()+"  "+text;$("logs").prepend(n);while($("logs").children.length>20)$("logs").lastElementChild.remove()}
+function log(text,at=null){const area=$("logs");if(area.querySelector("p"))area.innerHTML="";const n=document.createElement("div");n.className="log";const stamp=document.createElement("span");stamp.className="log-time";stamp.textContent=(at?new Date(at):new Date()).toLocaleTimeString();const body=document.createElement("span");body.className="log-step";body.textContent=text;n.append(stamp,body);area.appendChild(n);while(area.children.length>100)area.firstElementChild.remove();area.scrollTop=area.scrollHeight}
 async function status(){try{const [h,s]=await Promise.all([api("/api/health"),api("/api/settings")]);$("runtimeText").textContent="Connected · Kaggle";$("gpuText").textContent=h.engines.gpu.available?h.engines.gpu.name:"CPU runtime";$("gpuState").textContent=h.engines.gpu.available?"GPU ONLINE":"CPU MODE";$("blenderState").textContent=h.engines.blender?"AVAILABLE":"NOT INSTALLED";$("modelLabel").textContent="NVIDIA · "+s.model.split("/").pop();}catch(e){$("runtimeText").textContent="Connection issue";}}
 async function projectList(){try{const list=await api("/api/projects");$("projectList").innerHTML="";if(!list.length){$("projectList").innerHTML="<small>Your productions will appear here.</small>";return}list.forEach(p=>{const b=document.createElement("div");b.className="project-item";b.textContent=p.title;b.onclick=()=>openProject(p.id);$("projectList").appendChild(b)})}catch(e){}}
 function setMode(next){mode=next;document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b.dataset.mode===next));$("trends").classList.toggle("hidden",next!=="idea");$("story").classList.toggle("hidden",next==="idea");$("briefLabel").textContent=next==="idea"?"SELECT A TREND OR WRITE YOUR OWN PREMISE":"TELL US YOUR STORY";$("pageHeading").textContent=next==="idea"?"Discover your next story.":"What are we making today?"}
@@ -72,7 +72,55 @@ async function startEpisodeProduction(n){if(!activeProject)return;try{const j=aw
 async function startDraft(n){try{const j=await api("/api/projects/"+activeProject.id+"/episodes/"+n+"/draft",{method:"POST"});watch(j.id);log("Episode "+n+" screenplay queued.");toast("Drafting episode "+n+".")}catch(e){toast(e.message)}}
 async function startPrevis(n){try{const j=await api("/api/projects/"+activeProject.id+"/episodes/"+n+"/previs",{method:"POST"});watch(j.id);log("Blender previs queued for episode "+n+".");toast("Blender is rendering on Kaggle cloud compute.")}catch(e){toast(e.message)}}
 async function downloadScript(n){try{const ep=await api("/api/projects/"+activeProject.id+"/episodes/"+n);const lines=[];(ep.scenes||[]).forEach(s=>{lines.push(s.slugline||"SCENE",s.action||"");(s.dialogue||[]).forEach(d=>lines.push(d.character+": "+d.line));lines.push("")});const url=URL.createObjectURL(new Blob([lines.join("\n")],{type:"text/plain"}));const a=document.createElement("a");a.href=url;a.download="episode-"+n+"-screenplay.txt";a.click();URL.revokeObjectURL(url)}catch(e){toast(e.message)}}
-function watch(id){if(poller)clearInterval(poller);$("progressTitle").textContent="Production in progress";$("logState").textContent="JOB RUNNING";poller=setInterval(async()=>{try{const j=await api("/api/jobs/"+id);$("progressTitle").textContent=j.stage||"Working";$("progressSub").textContent=j.error||j.kind.replaceAll("_"," ")+" · "+j.status;$("bar").style.width=(j.progress||0)+"%";$("percent").textContent=(j.progress||0)+"%";const steps=[...document.querySelectorAll(".step")];let activeIndex=j.kind==="previs"?3:j.kind==="scene_build"?1:0;if(j.kind==="full_production"){const stage=(j.stage||"").toLowerCase();activeIndex=stage.includes("screen")?2:stage.includes("voice")||stage.includes("sound")||stage.includes("edit")||stage.includes("master")?4:stage.includes("blender")||stage.includes("animation")?3:0}const doneCount=j.kind==="scene_build"?2:j.kind==="full_production"?0:3;steps.forEach((x,i)=>{x.classList.toggle("done",j.status==="completed"&&(j.kind==="full_production"||i<doneCount));x.classList.toggle("active",j.status==="running"&&i===activeIndex);x.querySelector("strong").textContent=j.status==="completed"&&(j.kind==="full_production"||i<doneCount)?"DONE":j.status==="running"&&i===activeIndex?"ACTIVE":"WAITING"});const last=(j.logs||[]).slice(-1)[0];if(last&&last.message!==lastLog){lastLog=last.message;log(last.message)}if(j.status==="completed"||j.status==="failed"){clearInterval(poller);poller=null;$("logState").textContent=j.status.toUpperCase();toast(j.status==="completed"?"Production stage completed.":j.error||"Job failed.");if(j.kind==="full_production"&&$("produceAll"))$("produceAll").disabled=false;if(activeProject){activeProject=await api("/api/projects/"+activeProject.id);drawProject()}projectList()}}catch(e){clearInterval(poller);poller=null;toast(e.message)}},1600)}
+function pipelineIndex(stage,kind){
+ const s=String(stage||"").toLowerCase();
+ if(kind==="scene_build"||kind==="previs")return 4;
+ if(/final|master|export|ffmpeg|subtitle/.test(s))return 5;
+ if(/blender|animation|render|scene build/.test(s))return 4;
+ if(/voice|audio|sound|dialogue|foley/.test(s))return 3;
+ if(/screen|script|storyboard/.test(s))return 2;
+ if(/character|world|location|cast|environment/.test(s))return 1;
+ return 0;
+}
+function watch(id){
+ if(poller)clearInterval(poller);
+ activeWatchId=id;seenLogKeys=new Set();
+ $("progressTitle").textContent="Production in progress";
+ $("progressSub").textContent="Connecting to the live production event stream…";
+ $("logState").textContent="JOB RUNNING";
+ poller=setInterval(async()=>{
+  try{
+   const j=await api("/api/jobs/"+id);
+   $("progressTitle").textContent=j.stage||"Working";
+   $("progressSub").textContent=j.detail||j.error||j.kind.replaceAll("_"," ")+" · "+j.status;
+   $("bar").style.width=(j.progress||0)+"%";
+   $("percent").textContent=(j.progress||0)+"%";
+   const steps=[...document.querySelectorAll(".step")];
+   const activeIndex=pipelineIndex(j.stage,j.kind);
+   const doneCount=j.status==="completed"?steps.length:activeIndex;
+   steps.forEach((x,i)=>{
+    const done=i<doneCount;
+    const active=j.status==="running"&&i===activeIndex;
+    x.classList.toggle("done",done);
+    x.classList.toggle("active",active);
+    x.querySelector("strong").textContent=done?"DONE":active?"ACTIVE":"WAITING";
+   });
+   $("logState").textContent=(j.status||"running").toUpperCase()+" · LIVE";
+   (j.logs||[]).forEach(event=>{
+    const key=String(event.at||"")+"|"+String(event.message||"");
+    if(!seenLogKeys.has(key)){seenLogKeys.add(key);log(event.message||"Production update",event.at)}
+   });
+   if(j.status==="completed"||j.status==="failed"){
+    clearInterval(poller);poller=null;activeWatchId=null;
+    $("logState").textContent=(j.status||"").toUpperCase();
+    toast(j.status==="completed"?"Production stage completed.":j.error||"Job failed.");
+    if(j.kind==="full_production"&&$("produceAll"))$("produceAll").disabled=false;
+    if(activeProject){activeProject=await api("/api/projects/"+activeProject.id);drawProject()}
+    projectList();
+   }
+  }catch(e){clearInterval(poller);poller=null;activeWatchId=null;toast(e.message)}
+ },1500)
+}
 function downloadProject(){if(activeProject)window.location.href="/api/projects/"+activeProject.id+"/download"}
 function addMessage(role,text){const n=document.createElement("div");n.className="bubble "+role;n.textContent=text;$("messages").appendChild(n);$("messages").scrollTop=$("messages").scrollHeight}
 async function sendChat(){const text=$("chatInput").value.trim();if(!text)return;$("chatInput").value="";addMessage("user",text);$("send").disabled=true;try{const result=await api("/api/chat",{method:"POST",body:JSON.stringify({project_id:activeProject?.id||null,message:text,history})});addMessage("assistant",result.reply);if(result.jobs?.length){watch(result.jobs[0].id);log("Producer queued "+result.jobs.length+" production job(s).")}history.push({role:"user",content:text},{role:"assistant",content:result.reply});history=history.slice(-12)}catch(e){addMessage("assistant","I could not complete that request: "+e.message)}finally{$("send").disabled=false}}
