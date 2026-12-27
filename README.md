@@ -17,6 +17,8 @@ This is the first MVP foundation:
 - Blender availability detection and a low-poly previs renderer with reusable procedural home, gym, shop, school, office, medical, street, warehouse and generic-interior sets.
 - Reusable cast profiles with stable skin, hair, wardrobe and accessory choices; lightweight humanoid armatures; and keyframed blocking actions for talk, listen, walk, wave, point, sit, reach and react.
 - Per-shot performance cues linked to each visible character, including facial intent, gaze and action intensity.
+- Agentic Scene Studio: the model can design custom story props, furniture, signage, vehicles and complete set pieces; combine primitives or bounded custom meshes; choose materials and transforms; and queue Blender builds on Kaggle.
+- A project-scoped reusable asset library, revision tools, saved editable Blender scenes, preview images and optional vision-model review of each rendered scene.
 - FFmpeg-based assembly helpers and optional local speech tooling.
 
 This remains a **planning + previs vertical slice**, not a claim that a single prompt already produces broadcast-quality animation. The character rigs are lightweight rigid-part rigs for blocking; deforming skin weights, detailed fingers, phoneme lip-sync, motion capture, high-quality generative video, music licensing and social publishing remain future engines.
@@ -48,6 +50,10 @@ Available MCP tools:
 - mcp_render_episode_previs
 - mcp_read_episode_screenplay
 - mcp_list_production_skills
+- mcp_inspect_scene_workspace
+- mcp_inspect_scene_build
+- mcp_build_scene
+- mcp_revise_scene
 
 ## Local development
 
@@ -63,7 +69,9 @@ Set NVIDIA_API_KEY and optionally NVIDIA_MODEL in your environment before launch
 
 - Never commit API keys, ngrok tokens, .env files, runtime state, project renders or user-generated assets.
 - The workspace is exposed through a public ngrok URL and protected by HTTP Basic authentication. Keep the temporary login and tunnel URL private.
-- The MVP does not expose a shell, arbitrary Python execution, or unrestricted Blender console to the model.
+- The model does not receive a shell, arbitrary Python execution, raw filesystem access or an unrestricted Blender console. Scene Studio accepts validated declarative geometry only: allowlisted primitives, bounded custom meshes, capped object counts, safe transforms and material properties.
+- Generated scene previews and editable .blend files remain inside the current production folder and are included in project exports. Reusable asset specifications are project-scoped.
+- The optional vision review is advisory and may be unavailable for models without image input support.
 - Social publishing is not enabled in this release.
 
 ## Project layout

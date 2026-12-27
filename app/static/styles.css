@@ -4,3 +4,19 @@
 @media(max-width:600px){.topbar{padding:0 14px;height:70px}.model{display:none}.center{padding:22px 14px}.welcome h1{font-size:32px}.fields{grid-template-columns:1fr 1fr}.brief-actions{align-items:stretch;flex-direction:column;gap:10px}.brief-actions button{width:100%}.right{display:flex;padding:15px}.episodes,.assets{grid-template-columns:1fr}.project-head{flex-direction:column}.brief-foot small:last-child{display:none}}
 
 .preview-area{border:1px solid #2f405f;background:#0b1322;border-radius:11px;padding:12px;min-height:105px;display:flex;flex-direction:column;gap:9px}.preview-area video{width:100%;max-height:560px;object-fit:contain;background:#03060c;border-radius:8px}.preview-empty{padding:20px 10px;text-align:center;color:#74839c;font-size:10px;line-height:1.6}.preview-caption{font:9px 'DM Mono';letter-spacing:1px;color:#b9c8ee}.preview-area>small{font:9px 'DM Mono';color:#8392ad}
+
+.scene-studio{border:1px solid #30405e;background:#111b2d;border-radius:11px;padding:13px;margin-top:6px}
+.scene-studio>p{font-size:10px;line-height:1.65;color:#8798b3;margin:0 0 12px}
+.scene-gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+.scene-card{border:1px solid #344766;background:#0c1525;border-radius:9px;padding:9px;display:flex;flex-direction:column;gap:7px;min-width:0}
+.scene-card img{width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:6px;background:#050a13}
+.scene-card>b{font:600 10px Manrope;color:#e0e8f8}
+.scene-card>small{font:8px 'DM Mono';color:#8292ad}
+.scene-card>a{font-size:9px;color:#b9c8ff;text-decoration:none}
+.scene-card>a:hover{text-decoration:underline}
+.scene-empty,.scene-pending{min-height:100px;display:grid;place-items:center;padding:15px;text-align:center;border:1px dashed #354563;border-radius:8px;color:#7e8da7;font-size:10px;line-height:1.6}
+.library-head{font:8px 'DM Mono';letter-spacing:1.1px;color:#99a9c5;border-top:1px solid #2b3a54;padding-top:12px;margin-top:14px}
+.asset-library{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:7px;margin-top:9px}
+.library-item{border:1px solid #2d3d59;background:#0d1728;border-radius:7px;padding:8px}
+.library-item b{display:block;font-size:9px;color:#c7d3e9}
+.library-item small{display:block;color:#74839d;font-size:8px;line-height:1.4;margin-top:4px}

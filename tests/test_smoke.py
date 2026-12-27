@@ -1,5 +1,5 @@
 from blender.environment_builder import classify_location
-from app.main import app, engine_status, project_path
+from app.main import AGENT_TOOL_DEFINITIONS, app, engine_status, project_path
 
 
 def test_engine_status_shape():
@@ -30,3 +30,11 @@ def test_environment_classifier_selects_reusable_archetypes():
     assert classify_location({"name": "Sagana Depot", "environment_type": "warehouse"}) == "warehouse"
     assert classify_location({"name": "Boardroom", "description": "meeting table and executive chairs"}) == "office"
     assert classify_location({"name": "Unmapped place", "description": "a mysterious hall"}) == "interior"
+
+
+def test_scene_studio_is_exposed_to_the_producer_agent():
+    paths = {getattr(route, "path", "") for route in app.routes}
+    assert "/api/projects/{project_id}/scene-studio" in paths
+    assert "/api/projects/{project_id}/scene-studio/{scene_id}" in paths
+    names = {item["function"]["name"] for item in AGENT_TOOL_DEFINITIONS}
+    assert {"inspect_scene_workspace", "inspect_scene_build", "build_scene", "revise_scene"}.issubset(names)

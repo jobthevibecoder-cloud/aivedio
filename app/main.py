@@ -26,6 +26,7 @@ from openai import OpenAI
 from pydantic import BaseModel, Field
 from mcp.server import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
+from app.scene_studio import SceneSpecError, validate_scene_spec
 
 ROOT = Path(__file__).resolve().parents[1]
 HOME = Path(os.getenv("VIDEO_PRODUCER_HOME", "/kaggle/working/.video_producer" if Path("/kaggle/working").exists() else str(Path.home() / ".video_producer")))
@@ -272,14 +273,44 @@ async def run_job(job: dict[str, Any]):
             result = await asyncio.to_thread(render_previs, project, episode_path)
             result = record_preview(project, int(job["episode_number"]), result)
             update_job(job, "completed", 100, "Previs ready", "Blender previs video assembled.", result)
+        elif job["kind"] == "scene_build":
+            scene_id = str(job.get("scene_id") or "")
+            for index, item in enumerate(project.get("scene_builds", [])):
+                if item.get("scene_id") == scene_id:
+                    project["scene_builds"][index] = {**item, "status": "building", "updated_at": utc()}
+                    break
+            save_project(project)
+            update_job(job, "running", 12, "Designing 3D scene", "Starting the controlled Blender scene builder in the Kaggle workspace.")
+            result = await asyncio.to_thread(render_scene_build, project, scene_id)
+            scenes = project.get("scene_builds", [])
+            for index, item in enumerate(scenes):
+                if item.get("scene_id") == scene_id:
+                    scenes[index] = {**item, **result, "status": "completed", "completed_at": utc()}
+                    break
+            project["scene_builds"] = scenes
+            save_project(project)
+            update_job(job, "completed", 100, "Scene built and rendered",
+                       f"Blender built {result['asset_count']} assets with {result['component_count']} components.", result)
         else:
             raise ValueError("Unknown production job.")
     except Exception as exc:
+        if job.get("kind") == "scene_build" and job.get("scene_id"):
+            try:
+                failed_project = load_project(job["project_id"])
+                failed_scenes = failed_project.get("scene_builds", [])
+                for index, item in enumerate(failed_scenes):
+                    if item.get("scene_id") == job["scene_id"]:
+                        failed_scenes[index] = {**item, "status": "failed", "error": str(exc)[:1000], "updated_at": utc()}
+                        break
+                failed_project["scene_builds"] = failed_scenes
+                save_project(failed_project)
+            except Exception:
+                pass
         update_job(job, "failed", stage="Needs attention", error=str(exc), message=f"Job failed: {type(exc).__name__}: {exc}")
 
-def start_job(project_id: str, kind: str, episode_number: int | None = None):
+def start_job(project_id: str, kind: str, episode_number: int | None = None, scene_id: str | None = None):
     job = {"id": uuid.uuid4().hex[:12], "project_id": project_id, "kind": kind, "episode_number": episode_number,
-           "status": "queued", "progress": 0, "stage": "Queued", "logs": [], "created_at": utc(), "updated_at": utc()}
+           "scene_id": scene_id, "status": "queued", "progress": 0, "stage": "Queued", "logs": [], "created_at": utc(), "updated_at": utc()}
     update_job(job, message="Production job created.")
     asyncio.create_task(run_job(job))
     return job
@@ -313,6 +344,242 @@ def render_previs(project: dict[str, Any], episode_path: Path):
     if merge.returncode: raise RuntimeError((merge.stderr or merge.stdout)[-3000:] or "FFmpeg failed.")
     return {"video": str(video), "relative_path": video.relative_to(project_path(project["id"])).as_posix(),
             "size_bytes": video.stat().st_size, "clips": len(clips)}
+
+def scene_build_folder(project_id: str, scene_id: str) -> Path:
+    if not re.fullmatch(r"[a-f0-9]{10,16}", scene_id or ""):
+        raise ValueError("Invalid scene build identifier.")
+    return project_path(project_id) / "scene_studio" / scene_id
+
+def queue_scene_build(project_id: str, raw_spec: dict[str, Any], scene_id: str | None = None):
+    project = load_project(project_id)
+    incoming = json.loads(json.dumps(raw_spec))
+    reuse = incoming.pop("reuse_assets", []) or []
+    if not isinstance(reuse, list) or len(reuse) > 20:
+        raise SceneSpecError("reuse_assets must be a list with at most 20 asset IDs.")
+    new_assets = incoming.get("assets", [])
+    if not isinstance(new_assets, list):
+        raise SceneSpecError("assets must be a list.")
+    existing_names = {str(asset.get("name", "")).casefold() for asset in new_assets if isinstance(asset, dict)}
+    library = project.get("asset_library", [])
+    library_by_id = {item.get("asset_id"): item for item in library}
+    for entry in reuse:
+        if isinstance(entry, str):
+            asset_id, override = entry, {}
+        elif isinstance(entry, dict):
+            asset_id, override = str(entry.get("asset_id", "")), entry
+        else:
+            raise SceneSpecError("Each reused asset must be an asset ID or object.")
+        if not re.fullmatch(r"[a-f0-9]{10,16}", asset_id) or asset_id not in library_by_id:
+            raise SceneSpecError("A requested reusable asset does not exist in this production.")
+        stored = library_by_id[asset_id]
+        asset_path = (project_path(project_id) / stored.get("spec_path", "")).resolve()
+        try:
+            asset_path.relative_to(project_path(project_id).resolve())
+        except ValueError:
+            raise SceneSpecError("Reusable asset path is invalid.") from None
+        if not asset_path.is_file():
+            raise SceneSpecError(f"Reusable asset file is missing: {stored.get('name', asset_id)}.")
+        asset_spec = json.loads(asset_path.read_text(encoding="utf-8"))
+        clone = json.loads(json.dumps(asset_spec))
+        if override.get("position") is not None:
+            clone["position"] = override["position"]
+        if override.get("rotation") is not None:
+            clone["rotation"] = override["rotation"]
+        base_name = str(clone.get("name") or "Reusable asset")
+        clone_name, suffix = base_name, 2
+        while clone_name.casefold() in existing_names:
+            clone_name = f"{base_name} copy {suffix}"
+            suffix += 1
+        clone["name"] = clone_name
+        existing_names.add(clone_name.casefold())
+        new_assets.append(clone)
+    incoming["assets"] = new_assets
+    spec = validate_scene_spec(incoming)
+    scene_id = scene_id or uuid.uuid4().hex[:12]
+    folder = scene_build_folder(project_id, scene_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    write_json(folder / "scene_spec.json", spec)
+
+    # Newly designed assets become reusable, project-scoped library entries.
+    library = project.get("asset_library", [])
+    for asset in spec["assets"]:
+        existing_entry = next((item for item in library if item.get("name", "").casefold() == asset["name"].casefold() and item.get("scene_id") == scene_id), None)
+        if existing_entry:
+            asset_rel = existing_entry["spec_path"]
+            write_json(project_path(project_id) / asset_rel, asset)
+            existing_entry["description"] = asset.get("description", "")
+            existing_entry["updated_at"] = utc()
+            continue
+        asset_id = uuid.uuid4().hex[:12]
+        asset_rel = f"assets/asset_library/{asset_id}.json"
+        write_json(project_path(project_id) / asset_rel, asset)
+        library.append({
+            "asset_id": asset_id, "name": asset["name"],
+            "description": asset.get("description", ""), "spec_path": asset_rel,
+            "scene_id": scene_id, "created_at": utc(),
+        })
+    project["asset_library"] = library
+    scenes = project.get("scene_builds", [])
+    existing_scene = next((item for item in scenes if item.get("scene_id") == scene_id), None)
+    metadata = {
+        "scene_id": scene_id, "title": spec["title"], "status": "queued",
+        "asset_count": len(spec["assets"]),
+        "component_count": sum(len(asset["components"]) for asset in spec["assets"]),
+        "created_at": existing_scene.get("created_at") if existing_scene else utc(),
+        "updated_at": utc(), "preview_url": None, "blend_url": None,
+    }
+    if existing_scene:
+        scenes = [metadata if item.get("scene_id") == scene_id else item for item in scenes]
+    else:
+        scenes.append(metadata)
+    project["scene_builds"] = scenes
+    save_project(project)
+    job = start_job(project_id, "scene_build", scene_id=scene_id)
+    return {"queued": True, "scene_id": scene_id, "scene_title": spec["title"], "asset_count": len(spec["assets"]), "job": job,
+            "message": "The scene specification was validated and queued for Blender execution."}
+
+def revise_scene_build(project_id: str, arguments: dict[str, Any]):
+    scene_id = str(arguments.get("scene_id", ""))
+    folder = scene_build_folder(project_id, scene_id)
+    spec_path = folder / "scene_spec.json"
+    if not spec_path.is_file():
+        raise ValueError("Scene build not found in this production.")
+    spec = json.loads(spec_path.read_text(encoding="utf-8"))
+    remove_names = arguments.get("remove_asset_names") or []
+    if not isinstance(remove_names, list) or len(remove_names) > 36:
+        raise SceneSpecError("remove_asset_names must be a list of asset names.")
+    removed = {str(name).casefold() for name in remove_names}
+    assets = [asset for asset in spec["assets"] if asset["name"].casefold() not in removed]
+    replacements = arguments.get("replace_assets") or []
+    additions = arguments.get("add_assets") or []
+    if not isinstance(replacements, list) or not isinstance(additions, list):
+        raise SceneSpecError("replace_assets and add_assets must be lists.")
+    for replacement in replacements:
+        if not isinstance(replacement, dict) or not replacement.get("name"):
+            raise SceneSpecError("Each replacement asset must include its original name and full new specification.")
+        key = str(replacement["name"]).casefold()
+        index = next((i for i, item in enumerate(assets) if item["name"].casefold() == key), None)
+        if index is None:
+            raise SceneSpecError(f"Cannot replace missing asset: {replacement['name']}.")
+        assets[index] = replacement
+    assets.extend(additions)
+    revised = {
+        "title": arguments.get("title") or spec["title"],
+        "creative_brief": ((arguments.get("creative_brief") or spec["creative_brief"])[:3200] + "\nRevision requested: " + str(arguments.get("revision_instruction", ""))[:700])[:4000],
+        "environment": arguments.get("environment") or spec["environment"],
+        "assets": assets,
+        "camera": arguments.get("camera") or spec["camera"],
+    }
+    return queue_scene_build(project_id, revised, scene_id=scene_id)
+
+def render_scene_build(project: dict[str, Any], scene_id: str):
+    blender = shutil.which("blender")
+    if not blender:
+        raise RuntimeError("Blender is not installed in this Kaggle runtime.")
+    folder = scene_build_folder(project["id"], scene_id)
+    manifest = folder / "scene_spec.json"
+    if not manifest.is_file():
+        raise FileNotFoundError("Scene specification is missing.")
+    script = ROOT / "blender" / "scene_builder.py"
+    proc = subprocess.run(
+        [blender, "--background", "--python", str(script), "--", "--manifest", str(manifest), "--output", str(folder)],
+        capture_output=True, text=True, timeout=1800,
+        cwd=str(project_path(project["id"])),
+    )
+    if proc.returncode:
+        raise RuntimeError((proc.stderr or proc.stdout)[-5000:] or "Blender scene build failed.")
+    report_path = folder / "scene_report.json"
+    preview_path = folder / "preview.png"
+    blend_path = folder / "scene.blend"
+    if not report_path.is_file() or not preview_path.is_file() or not blend_path.is_file():
+        raise RuntimeError("Blender did not produce the expected scene report, preview and .blend file.")
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    spec = json.loads(manifest.read_text(encoding="utf-8"))
+    visual_review = review_scene_preview(spec, preview_path)
+    preview_rel = preview_path.relative_to(project_path(project["id"])).as_posix()
+    blend_rel = blend_path.relative_to(project_path(project["id"])).as_posix()
+    return {
+        "scene_id": scene_id, "title": report.get("title"),
+        "asset_count": report.get("asset_count", 0),
+        "component_count": report.get("component_count", 0),
+        "object_count": report.get("object_count", 0),
+        "asset_names": report.get("asset_names", []),
+        "preview_url": f"/api/projects/{project['id']}/media/{preview_rel}",
+        "blend_url": f"/api/projects/{project['id']}/media/{blend_rel}",
+        "preview_path": preview_rel, "blend_path": blend_rel,
+        "preview_size_bytes": preview_path.stat().st_size,
+        "blend_size_bytes": blend_path.stat().st_size,
+        "visual_review": visual_review,
+    }
+
+def review_scene_preview(spec: dict[str, Any], preview_path: Path) -> dict[str, Any]:
+    """Ask the configured vision model for an advisory review of the rendered frame."""
+    if not secrets().get("nvidia_api_key"):
+        return {"status": "skipped", "summary": "Vision review skipped because no NVIDIA API key is configured."}
+    try:
+        encoded = base64.b64encode(preview_path.read_bytes()).decode("ascii")
+        prompt = (
+            "Review this generated Blender scene preview against the creative brief. "
+            "Only report visible evidence. Evaluate whether the requested assets are recognisable, "
+            "whether any major object is missing or visibly clipped, whether scale and placement feel coherent, "
+            "and whether the camera and lighting communicate the brief. Be concise and practical. "
+            "Return JSON with keys summary (string), issues (array of strings), suggested_fixes (array of strings), "
+            "and confidence (low, medium or high). This is an advisory visual review, not a guarantee."
+        )
+        user_content = [
+            {"type": "text", "text": prompt + "\nCREATIVE BRIEF: " + str(spec.get("creative_brief", ""))[:2500] + "\nASSETS: " + json.dumps([a.get("name") for a in spec.get("assets", [])])},
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64," + encoded, "detail": "low"}},
+        ]
+        client = llm()
+        try:
+            response = client.chat.completions.create(
+                model=MODEL,
+                messages=[{"role": "user", "content": user_content}],
+                temperature=0.15,
+                response_format={"type": "json_object"},
+            )
+        except Exception as error:
+            if "response_format" not in str(error).lower() and "json_object" not in str(error).lower():
+                raise
+            response = client.chat.completions.create(
+                model=MODEL, messages=[{"role": "user", "content": user_content}], temperature=0.15
+            )
+        raw = response.choices[0].message.content or "{}"
+        try:
+            review = json.loads(raw)
+        except json.JSONDecodeError:
+            review = {"summary": raw[:1200], "issues": [], "suggested_fixes": [], "confidence": "low"}
+        if not isinstance(review, dict):
+            return {"status": "unavailable", "summary": "Vision model returned an unsupported review format."}
+        issues = review.get("issues", []) if isinstance(review.get("issues", []), list) else []
+        fixes = review.get("suggested_fixes", []) if isinstance(review.get("suggested_fixes", []), list) else []
+        return {
+            "status": "completed",
+            "summary": str(review.get("summary", ""))[:1600],
+            "issues": [str(x)[:300] for x in issues[:8]],
+            "suggested_fixes": [str(x)[:300] for x in fixes[:8]],
+            "confidence": str(review.get("confidence", "low"))[:20],
+        }
+    except Exception as exc:
+        return {"status": "unavailable", "summary": "Vision review could not run: " + str(exc)[:350]}
+
+def inspect_scene_build(project_id: str, scene_id: str):
+    folder = scene_build_folder(project_id, scene_id)
+    spec_path = folder / "scene_spec.json"
+    if not spec_path.is_file():
+        raise ValueError("Scene build not found in this production.")
+    project = load_project(project_id)
+    metadata = next((item for item in project.get("scene_builds", []) if item.get("scene_id") == scene_id), None)
+    if metadata is None:
+        raise ValueError("Scene build metadata not found in this production.")
+    return {"scene": metadata, "specification": json.loads(spec_path.read_text(encoding="utf-8"))}
+
+def scene_workspace(project_id: str):
+    project = load_project(project_id)
+    return {
+        "scenes": project.get("scene_builds", []),
+        "asset_library": [{key: item.get(key) for key in ("asset_id", "name", "description", "scene_id", "created_at")} for item in project.get("asset_library", [])],
+    }
 
 def record_preview(project: dict[str, Any], number: int, result: dict[str, Any]):
     previews = project.get("previews", [])
@@ -381,6 +648,37 @@ AGENT_TOOL_DEFINITIONS = [
     {"type": "function", "function": {"name": "render_episode_previs",
       "description": "Queue Blender to render a low-poly animated previs for an episode that has a screenplay.",
       "parameters": {"type": "object", "properties": {"episode_number": {"type": "integer", "minimum": 1, "maximum": 30}}, "required": ["episode_number"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "inspect_scene_workspace",
+      "description": "Inspect custom scene builds and the reusable 3D asset library for the current production. Use before modifying a previously built scene or reusing assets.",
+      "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "inspect_scene_build",
+      "description": "Read the complete validated scene specification and latest build/vision-review result for a scene. Use before revising an existing scene.",
+      "parameters": {"type": "object", "properties": {"scene_id": {"type": "string"}}, "required": ["scene_id"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "build_scene",
+      "description": "Design and queue a custom 3D scene or asset in Blender. Invent story-specific props from the creative brief. Build assets from supported geometry components and materials; never generate or execute Python or shell code. Include the complete object component specifications. You may reuse asset IDs from inspect_scene_workspace.",
+      "parameters": {"type": "object", "properties": {
+        "title": {"type": "string"}, "creative_brief": {"type": "string"},
+        "environment": {"type": "object", "properties": {"name": {"type": "string"}, "environment_type": {"type": "string", "enum": ["home","gym","shop","school","office","medical","street","warehouse","interior"]}, "description": {"type": "string"}, "lighting_mood": {"type": "string"}, "reusable_elements": {"type": "array", "items": {"type": "string"}}}, "required": ["name","environment_type","description","lighting_mood"], "additionalProperties": False},
+        "assets": {"type": "array", "minItems": 1, "maxItems": 36, "items": {"type": "object", "properties": {
+          "name": {"type": "string"}, "description": {"type": "string"}, "position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "rotation": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+          "components": {"type": "array", "minItems": 1, "maxItems": 40, "items": {"type": "object", "properties": {
+            "name": {"type": "string"}, "primitive": {"type": "string", "enum": ["cube","sphere","cylinder","cone","torus","plane","text","mesh"]}, "position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "rotation": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "scale": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "dimensions": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "radius": {"type": "number"}, "depth": {"type": "number"}, "minor_radius": {"type": "number"}, "bevel": {"type": "number"}, "body": {"type": "string"}, "font_size": {"type": "number"},
+            "material": {"type": "object", "properties": {"color": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}]}, "roughness": {"type": "number"}, "metallic": {"type": "number"}, "emission": {"type": "number"}}, "additionalProperties": False},
+            "vertices": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}}, "faces": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}}
+          }, "required": ["name","primitive"], "additionalProperties": False}}
+        }, "required": ["name","components"], "additionalProperties": False}},
+        "camera": {"type": "object", "properties": {"position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "target": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "lens": {"type": "number"}}, "additionalProperties": False},
+        "reuse_assets": {"type": "array", "items": {"oneOf": [{"type": "string"}, {"type": "object", "properties": {"asset_id": {"type": "string"}, "position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "rotation": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}}, "required": ["asset_id"], "additionalProperties": False}]}
+      }, "required": ["title","creative_brief","environment","assets"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "revise_scene",
+      "description": "Revise an existing custom scene. Inspect the workspace first. Replace named assets using complete replacement asset specifications, add new assets, remove named assets, and optionally change environment or camera.",
+      "parameters": {"type": "object", "properties": {
+        "scene_id": {"type": "string"}, "revision_instruction": {"type": "string"}, "title": {"type": "string"}, "creative_brief": {"type": "string"},
+        "environment": {"type": "object"}, "camera": {"type": "object"},
+        "replace_assets": {"type": "array", "items": {"type": "object"}},
+        "add_assets": {"type": "array", "items": {"type": "object"}},
+        "remove_asset_names": {"type": "array", "items": {"type": "string"}}
+      }, "required": ["scene_id","revision_instruction"], "additionalProperties": False}}},
     {"type": "function", "function": {"name": "get_job_status",
       "description": "Read the progress and latest messages for a production job.",
       "parameters": {"type": "object", "properties": {"job_id": {"type": "string"}}, "required": ["job_id"], "additionalProperties": False}}},
@@ -461,6 +759,26 @@ def mcp_list_production_skills() -> str:
         skills.append({"name": path.parent.name, "instructions": path.read_text(encoding="utf-8")})
     return json.dumps(skills, ensure_ascii=False)
 
+@mcp_server.tool()
+def mcp_inspect_scene_workspace(project_id: str) -> str:
+    """List custom scene builds and reusable 3D assets for one production."""
+    return json.dumps(scene_workspace(project_id), ensure_ascii=False)
+
+@mcp_server.tool()
+def mcp_inspect_scene_build(project_id: str, scene_id: str) -> str:
+    """Read a scene specification, build result and advisory visual review."""
+    return json.dumps(inspect_scene_build(project_id, scene_id), ensure_ascii=False)
+
+@mcp_server.tool()
+def mcp_build_scene(project_id: str, scene_spec: dict[str, Any]) -> str:
+    """Validate a declarative 3D scene specification and queue the Kaggle Blender builder."""
+    return json.dumps(queue_scene_build(project_id, scene_spec), ensure_ascii=False)
+
+@mcp_server.tool()
+def mcp_revise_scene(project_id: str, revision: dict[str, Any]) -> str:
+    """Revise, validate and queue an existing custom scene build."""
+    return json.dumps(revise_scene_build(project_id, revision), ensure_ascii=False)
+
 class WorkspacePasswordGate(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         password = os.getenv("VIDEO_PRODUCER_PASSWORD", "")
@@ -522,12 +840,27 @@ def new_project(data: ProjectCreate):
     item = data.model_dump()
     project_id = uuid.uuid4().hex[:12]
     project = {**item, "id": project_id, "created_at": utc(), "updated_at": utc(), "status": "draft",
-               "plan": None, "series_bible": None, "characters": [], "locations": [], "episodes": [], "assets": [], "checkpoints": {}}
+               "plan": None, "series_bible": None, "characters": [], "locations": [], "episodes": [], "assets": [],
+               "scene_builds": [], "asset_library": [], "checkpoints": {}}
     folder = project_path(project_id)
     (folder / "episodes").mkdir(parents=True, exist_ok=True)
     (folder / "assets").mkdir(parents=True, exist_ok=True)
     save_project(project)
     return project
+
+@app.get("/api/projects/{project_id}/scene-studio/{scene_id}")
+def project_scene_detail(project_id: str, scene_id: str):
+    try:
+        return inspect_scene_build(project_id, scene_id)
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(404, "Scene build not found.")
+
+@app.get("/api/projects/{project_id}/scene-studio")
+def project_scene_studio(project_id: str):
+    try:
+        return scene_workspace(project_id)
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(404, "Project not found.")
 
 @app.get("/api/projects/{project_id}")
 def project_detail(project_id: str):
@@ -652,6 +985,15 @@ def execute_agent_tool(name: str, arguments: dict[str, Any], project_id: str) ->
             raise ValueError("Draft the episode screenplay before rendering its previs.")
         job = start_job(project_id, "previs", number)
         return {"queued": True, "job": job, "message": f"Blender previs for episode {number} has been queued."}
+    if name == "inspect_scene_workspace":
+        return scene_workspace(project_id)
+    if name == "inspect_scene_build":
+        return inspect_scene_build(project_id, str(arguments.get("scene_id", "")))
+    if name == "build_scene":
+        payload = {key: arguments.get(key) for key in ("title", "creative_brief", "environment", "assets", "camera", "reuse_assets")}
+        return queue_scene_build(project_id, payload)
+    if name == "revise_scene":
+        return revise_scene_build(project_id, arguments)
     if name == "get_job_status":
         job_id = str(arguments.get("job_id", ""))
         job = JOBS.get(job_id)
@@ -678,13 +1020,13 @@ async def chat(data: ChatRequest):
             )
             if project.get("plan"):
                 context += "\nSeries bible: " + json.dumps(project["plan"].get("series_bible", {}), ensure_ascii=False)[:3000]
+            context += "\nCast profiles: " + json.dumps(project.get("characters", []), ensure_ascii=False)[:2600]
+            context += "\nApproved locations: " + json.dumps(project.get("locations", []), ensure_ascii=False)[:2600]
+            context += "\nScene Studio assets: " + json.dumps(scene_workspace(data.project_id), ensure_ascii=False)[:3500]
         system = (
             "You are Video Producer, an experienced AI showrunner and production coordinator. "
-            "You have controlled production tools. Use them when the user asks you to inspect the current project, "
-            "plan its series, draft an episode screenplay, render an episode preview, or check a job. "
-            "Never claim a task is complete merely because it was queued. Explain the returned job state. "
-            "Do not pretend final voice generation, music production, full-body deforming character animation, lip-sync or social publishing exists yet. The current renderer supports lightweight rigged previs characters and a limited action library."
-            + context
+            "You have a controlled creative execution workspace on Kaggle. Use its tools when the user asks to create or modify 3D props, furniture, vehicles, custom objects, environments or complete scenes. Design new story-specific assets rather than limiting yourself to the built-in environment presets. Inspect the scene workspace before reusing or revising prior assets. Build custom assets from the supported primitives or bounded custom meshes, assign materials, compose them into a scene and request a Blender render. The build_scene tool queues execution; never say a scene is finished until its job reports completed. Inspect a saved scene with inspect_scene_build before reusing or revising its assets; then use revise_scene with named replacement/addition/removal specifications. Model-generated Python, shell commands, file paths and arbitrary scripts are not accepted. The execution API deliberately exposes safe declarative geometry operations only. Never claim a task is complete merely because it was queued. Explain the returned job state. The episode previs renderer supports lightweight rigged characters; the Scene Studio supports custom Blender assets and still renders. Full voice generation, music production, phoneme lip-sync and social publishing are not available yet."
+            + "\n" + skill("asset_builder") + "\n" + skill("environment_designer") + context
         )
         messages = [{"role": "system", "content": system}]
         for item in data.history[-10:]:

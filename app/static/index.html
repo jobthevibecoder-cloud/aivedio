@@ -36,7 +36,9 @@
  <div id="production" class="production hidden"><div class="project-head"><div><small>ACTIVE PRODUCTION</small><h2 id="projectTitle">Production</h2><p id="premise"></p></div><button id="newBrief" class="outline">＋ New brief</button></div><div id="chips" class="chips"></div><div class="section-head"><div><small>SEASON DEVELOPMENT</small><h3>Episode slate</h3></div><button id="projectRefresh" class="outline">↻ Refresh</button></div><div id="episodes" class="episodes"></div>
  <div class="section-head"><div><small>RENDER REVIEW</small><h3>Latest preview</h3></div><button id="downloadProject" class="outline">↓ Download project</button></div>
  <div id="previewArea" class="preview-area"><div class="preview-empty">Your Blender episode previews will appear here after rendering.</div></div>
- <div class="section-head"><div><small>PRODUCTION BIBLE</small><h3>Cast & locations</h3></div></div><div class="assets"><div class="asset-card"><b>Characters</b><div id="cast"></div></div><div class="asset-card"><b>Locations</b><div id="locations"></div></div></div></div>
+ <div class="section-head"><div><small>PRODUCTION BIBLE</small><h3>Cast & locations</h3></div></div><div class="assets"><div class="asset-card"><b>Characters</b><div id="cast"></div></div><div class="asset-card"><b>Locations</b><div id="locations"></div></div></div>
+ <div class="section-head"><div><small>AGENTIC CREATIVE WORKSPACE</small><h3>Custom 3D scenes & assets</h3></div></div>
+ <div class="scene-studio"><p>Describe any prop, furniture, vehicle or complete environment in the Producer chat. The model designs the geometry and materials; Kaggle runs the validated build in Blender.</p><div id="sceneGallery" class="scene-gallery"></div><div class="library-head">REUSABLE ASSET LIBRARY</div><div id="assetLibrary" class="asset-library"></div></div></div>
 </section>
 <aside class="right">
  <div class="right-title"><div><small>LIVE PRODUCTION</small><h3>Producer console</h3></div><span class="live">● LIVE</span></div>
@@ -49,7 +51,7 @@
   <div class="step"><i>05</i><div><b>Audio & final edit</b><small>Voices, music and assembly</small></div><strong>WAITING</strong></div>
  </div></div>
  <div class="activity"><div class="activity-head"><b>ACTIVITY LOG</b><small id="logState">SYSTEM IDLE</small></div><div id="logs"><p>Waiting for your first production brief…</p></div></div>
- <div class="chat"><div class="chat-title"><span>✦</span><div><b>Talk to your Producer</b><small>Creative direction & production help</small></div><i></i></div><div id="messages" class="messages"><div class="bubble assistant">I'm ready. Tell me what kind of story you want to build, or ask me to refine your creative direction.</div></div><div class="compose"><textarea id="chatInput" rows="2" placeholder="Message your Producer…"></textarea><button id="send">↑</button></div><small class="chat-foot">NVIDIA-powered · Stage-limited tool access</small></div>
+ <div class="chat"><div class="chat-title"><span>✦</span><div><b>Talk to your Producer</b><small>Creative direction & production help</small></div><i></i></div><div id="messages" class="messages"><div class="bubble assistant">I'm ready. Tell me what kind of story you want to build, or ask me to refine your creative direction.</div></div><div class="compose"><textarea id="chatInput" rows="2" placeholder="Describe an object, prop or scene for your Producer…"></textarea><button id="send">↑</button></div><small class="chat-foot">NVIDIA-powered · Agentic 3D design and controlled Blender execution</small></div>
  <div class="resources"><span>GPU</span><b id="gpuState">CHECKING</b><span>BLENDER</span><b id="blenderState">CHECKING</b></div>
 </aside>
 </div>
