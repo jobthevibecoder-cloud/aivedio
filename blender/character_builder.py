@@ -300,6 +300,10 @@ def _action_name(value: Any) -> str:
         "sits": "sit", "sitting": "sit", "stands": "idle", "listens": "listen",
         "recoils": "react", "flinches": "react", "reacts": "react",
         "reaches": "reach", "reaching": "reach",
+        "picks up": "pick up", "pick-up": "pick up", "picking up": "pick up",
+        "puts down": "put down", "put-down": "put down", "putting down": "put down",
+        "carrying": "carry", "turns": "turn", "turning": "turn",
+        "kneels": "kneel", "kneeling": "kneel", "uses phone": "phone", "calling": "phone",
     }
     return aliases.get(text, text)
 
@@ -384,6 +388,44 @@ def animate_character(character: dict[str, Any], performance: dict[str, Any] | N
         pose(1, neutral)
         pose(mid, expressive)
         pose(frames, neutral)
+    elif action in ("pick up", "put down", "reach"):
+        expressive = {"spine": (0.16 * intensity, 0, 0),
+                      "chest": (0.06 * intensity, 0, 0),
+                      "upper_arm.R": (0.0, -0.55 * intensity, 0),
+                      "forearm.R": (0.0, -0.18 * intensity, 0),
+                      "hand.R": (0.0, 0.08 * intensity, 0)}
+        pose(1, neutral)
+        pose(mid, expressive)
+        pose(frames, neutral if action == "put down" else expressive)
+    elif action == "carry":
+        expressive = {"chest": (-0.035 * intensity, 0, 0),
+                      "upper_arm.R": (0.0, -0.45 * intensity, 0),
+                      "forearm.R": (0.0, -0.55 * intensity, 0),
+                      "upper_arm.L": (0.0, 0.32 * intensity, 0),
+                      "forearm.L": (0.0, 0.34 * intensity, 0)}
+        pose(1, expressive)
+        pose(mid, expressive)
+        pose(frames, expressive)
+    elif action == "phone":
+        expressive = {"upper_arm.R": (-0.15 * intensity, -0.7 * intensity, 0),
+                      "forearm.R": (0.0, -1.05 * intensity, 0),
+                      "hand.R": (0.0, 0.18 * intensity, 0),
+                      "head": (0.08 * intensity, 0, 0)}
+        pose(1, neutral)
+        pose(mid, expressive)
+        pose(frames, expressive)
+    elif action == "turn":
+        expressive = {"chest": (0, 0, 0.35 * intensity),
+                      "head": (0, 0, 0.25 * intensity)}
+        pose(1, neutral)
+        pose(mid, expressive)
+        pose(frames, neutral)
+    elif action == "kneel":
+        expressive = {"thigh.L": (0.72, 0, 0), "thigh.R": (0.20, 0, 0),
+                      "shin.L": (-1.05, 0, 0), "chest": (0.10, 0, 0)}
+        pose(1, neutral)
+        pose(mid, expressive)
+        pose(frames, expressive)
     else:
         pose(1, neutral)
         pose(mid, {"chest": (0, 0.025 * intensity, 0),
