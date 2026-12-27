@@ -29,6 +29,24 @@ The first release is deliberately a **planning + previs vertical slice**, not a 
 
 The credentials are written only to /kaggle/working/.video_producer/secrets.json with restrictive file permissions. They are not written to this repository, notebook output, browser storage, or project exports. They are lost when the Kaggle working runtime is discarded, so enter them again in a new session.
 
+## Connect an MCP client
+
+The workspace exposes the official MCP Streamable HTTP transport at:
+
+    https://YOUR-NGROK-HOST/mcp/
+
+The Kaggle launch output prints a temporary HTTP Basic login (username: producer and a randomly generated password). Configure your MCP client to use that endpoint with HTTP Basic authentication. The login and tunnel address are regenerated on each runtime start.
+
+Available MCP tools:
+- mcp_runtime_status
+- mcp_list_productions
+- mcp_inspect_production
+- mcp_plan_series
+- mcp_draft_episode_screenplay
+- mcp_render_episode_previs
+- mcp_read_episode_screenplay
+- mcp_list_production_skills
+
 ## Local development
 
 Python 3.11+ is required by the current official MCP Python SDK.
