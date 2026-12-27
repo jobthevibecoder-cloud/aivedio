@@ -17,10 +17,14 @@ def test_launcher_creates_v3_public_endpoint_without_legacy_schemes(monkeypatch,
 
     captured = {}
 
+    # Simulate a previous Kaggle launch that left an authtoken in ngrok.yml.
+    (tmp_path / "ngrok.yml").write_text("version: 3\\nauthtoken: stale-token\\n", encoding="utf-8")
+
     def fake_set_auth_token(token, pyngrok_config):
         captured["auth_token"] = token
         captured["config"] = pyngrok_config
-        Path(pyngrok_config.config_path).write_text("authtoken: test-ngrok-token\n", encoding="utf-8")
+        assert not Path(pyngrok_config.config_path).exists()
+        Path(pyngrok_config.config_path).write_text("version: 3\\nauthtoken: test-ngrok-token\\n", encoding="utf-8")
 
     def fake_connect(**kwargs):
         captured["connect"] = kwargs
