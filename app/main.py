@@ -602,6 +602,9 @@ async def produce_episode_end_to_end(project: dict[str, Any], number: int, job: 
     render_result = await render_with_live_progress(
         job, project, episode_path, audio_manifest_path, progress_base, progress_span
     )
+    update_job(job, "running", progress_base + max(3, int(progress_span * 0.78)),
+               "Animation & rendering",
+               f"BLENDER COMPLETE — Episode {number}: {render_result.get('clips', 0)} rendered clips and the shot timeline are ready.")
 
     final_progress = progress_base + max(4, int(progress_span * 0.82))
     update_job(job, "running", final_progress, "Final edit & export",
