@@ -53,6 +53,10 @@ def main():
     workspace_password = token_secrets.token_urlsafe(18)
     os.environ["VIDEO_PRODUCER_PASSWORD"] = workspace_password
 
+    # pyngrok/ngrok refuses to add an authtoken when one is already present.
+    # This app owns an isolated runtime config, so recreate it on every launch;
+    # the source token remains in the permission-restricted secrets.json file.
+    Path(ngrok_config.config_path).unlink(missing_ok=True)
     ngrok.set_auth_token(values["ngrok_authtoken"], pyngrok_config=ngrok_config)
     try:
         os.chmod(ngrok_config.config_path, stat.S_IRUSR | stat.S_IWUSR)
