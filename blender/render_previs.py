@@ -28,6 +28,7 @@ def get_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", required=True)
     parser.add_argument("--output", required=True)
+    parser.add_argument("--progress-file", default="")
     return parser.parse_args(rest)
 
 
@@ -483,8 +484,19 @@ def render_one(shot, index, out_dir, ratio, manifest):
     return frames / scene.render.fps
 
 
+def write_progress(path, payload):
+    if not path:
+        return
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_suffix(target.suffix + ".tmp")
+    temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    temporary.replace(target)
+
+
 def main():
     args = get_args()
+    progress_path = args.progress_file
     manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
     episode = manifest["episode"]
     locations = manifest.get("locations", [])
@@ -513,15 +525,32 @@ def main():
     timeline = []
     offset = 0.0
     for index, shot in enumerate(shots, 1):
+        location_name = str(shot.get("scene_location", {}).get("name", "Story location"))
+        write_progress(progress_path, {
+            "status": "rendering", "total_shots": len(shots),
+            "completed_shots": index - 1, "current_shot": index,
+            "location": location_name,
+            "description": str(shot.get("visual_description") or shot.get("mood") or "Building the scene, animating characters and rendering frames.")[:220],
+        })
         if index <= len(requested_durations):
             shot["duration_seconds"] = max(float(shot.get("duration_seconds", 4)), float(requested_durations[index - 1]))
         duration = render_one(shot, index, output, manifest.get("aspect_ratio", "9:16"), manifest)
         timeline.append({"index": index, "offset": round(offset, 3), "duration": round(duration, 3),
-                         "location": str(shot.get("scene_location", {}).get("name", ""))})
+                         "location": location_name})
         offset += duration
+        write_progress(progress_path, {
+            "status": "rendering", "total_shots": len(shots),
+            "completed_shots": index, "current_shot": min(index + 1, len(shots)),
+            "location": location_name, "description": f"Shot {index} rendered and encoded successfully.",
+        })
     (output / "render_timeline.json").write_text(json.dumps({"shots": timeline, "duration_seconds": round(offset, 3)}, indent=2), encoding="utf-8")
     place_count = len({str(x.get("scene_location", {}).get("name", "")) for x in shots})
-    print("Rendered", len(shots), "shots across", place_count, "story locations with rigged characters, props and timed interactions.")
+    write_progress(progress_path, {
+        "status": "completed", "total_shots": len(shots),
+        "completed_shots": len(shots), "current_shot": len(shots),
+        "location": "All story locations", "description": "All Blender shots rendered and encoded.",
+    })
+    print("Rendered", len(shots), "shots across", place_count, "story locations with rigged characters, props and timed interactions.", flush=True)
 
 
 if __name__ == "__main__":
