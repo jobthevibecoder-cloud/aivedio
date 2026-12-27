@@ -7,8 +7,10 @@ from pathlib import Path
 import bpy
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "blender"))
 
+from app.scene_studio import validate_scene_spec
 from scene_builder import build_scene_spec
 
 
@@ -74,7 +76,8 @@ SPEC = {
 
 
 with tempfile.TemporaryDirectory(prefix="scene-studio-smoke-") as tmp:
-    result = build_scene_spec(SPEC, Path(tmp))
+    # The production API validates and normalises JSON before invoking Blender.
+    result = build_scene_spec(validate_scene_spec(SPEC), Path(tmp))
     assert result["asset_count"] == 3, result
     assert result["component_count"] == 11, result
     assert result["object_count"] >= 35, result

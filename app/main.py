@@ -330,7 +330,7 @@ def render_previs(project: dict[str, Any], episode_path: Path):
         "characters": project.get("characters", []),
     })
     script = ROOT / "blender" / "render_previs.py"
-    proc = subprocess.run([blender, "--background", "--python", str(script), "--", "--manifest", str(manifest), "--output", str(out)],
+    proc = subprocess.run([blender, "--background", "--python-exit-code", "1", "--python", str(script), "--", "--manifest", str(manifest), "--output", str(out)],
                           capture_output=True, text=True, timeout=3600)
     if proc.returncode:
         raise RuntimeError((proc.stderr or proc.stdout)[-4000:] or "Blender failed.")
@@ -482,7 +482,7 @@ def render_scene_build(project: dict[str, Any], scene_id: str):
         raise FileNotFoundError("Scene specification is missing.")
     script = ROOT / "blender" / "scene_builder.py"
     proc = subprocess.run(
-        [blender, "--background", "--python", str(script), "--", "--manifest", str(manifest), "--output", str(folder)],
+        [blender, "--background", "--python-exit-code", "1", "--python", str(script), "--", "--manifest", str(manifest), "--output", str(folder)],
         capture_output=True, text=True, timeout=1800,
         cwd=str(project_path(project["id"])),
     )
