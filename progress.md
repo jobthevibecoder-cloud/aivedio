@@ -19,10 +19,10 @@ Build an agentic animation and video production studio. A single creative brief 
 | 2 | Procedural production environments | Implemented | Reusable home, gym, shop, school, office, medical, street, warehouse and interior builders. |
 | 3 | Reusable character foundations | Implemented | Stable cast profiles, lightweight humanoid armatures and keyframed blocking actions. Rigid low-poly parts, not deforming character meshes. |
 | 4 | Agentic custom assets and Scene Studio | Implemented | Validated geometry DSL, Blender scene builder, preview images, editable .blend files, reusable project asset library. |
-| 5 | Advanced animation and character interactions | Implemented — CI verification pending | Added pick-up/put-down, carry, phone, turn and kneel actions; per-shot props, blocking, hand/prop attachment sampling, interaction keyframes and camera paths. Full expressive acting, fingers, deformation and motion capture are not included. |
-| 6 | Voice generation, dialogue and sound design | Implemented — CI verification pending | ElevenLabs TTS (optional; Multilingual v2 for its supported languages and v3 for Swahili/Kiswahili), per-cast voice map, offline eSpeak fallback, optional ElevenLabs Sound Effects v3, original procedural underscore, dialogue timing and SRT captions. |
-| 7 | Video editing and final rendering | Implemented — CI verification pending | FFmpeg merges shot renders, synchronises voice and Foley, mixes underscore, adds H.264/AAC MP4 mastering and embedded captions. |
-| 8 | End-to-end production from one brief | Implemented — CI verification pending | One-click browser action / API / MCP job generates plan, scripts selected episodes, renders, creates audio and final masters, persists results and skips completed episode checkpoints. |
+| 5 | Advanced animation and character interactions | Implemented — CI verified | Added pick-up/put-down, carry, phone, turn and kneel actions; per-shot props, blocking, hand/prop attachment sampling, interaction keyframes and camera paths. Full expressive acting, fingers, deformation and motion capture are not included. |
+| 6 | Voice generation, dialogue and sound design | Implemented — CI verified | ElevenLabs TTS (optional; Multilingual v2 for its supported languages and v3 for Swahili/Kiswahili), per-cast voice map, offline eSpeak fallback, optional ElevenLabs Sound Effects v3, original procedural underscore, dialogue timing and SRT captions. |
+| 7 | Video editing and final rendering | Implemented — CI verified | FFmpeg merges shot renders, synchronises voice and Foley, mixes underscore, adds H.264/AAC MP4 mastering and embedded captions. |
+| 8 | End-to-end production from one brief | Implemented — CI verified | One-click browser action / API / MCP job generates plan, scripts selected episodes, renders, creates audio and final masters, persists results and skips completed episode checkpoints. |
 
 ## Latest integrated pipeline
 
@@ -36,13 +36,15 @@ Build an agentic animation and video production studio. A single creative brief 
 
 ## Verification and known limitations
 
-- The existing CI suite had previously passed Python and Blender smoke tests before milestones 5–8 were integrated.
-- New audio unit tests and a Blender prop-interaction smoke test have been added; their status remains pending until a CI run reports results.
+- GitHub Actions run 52109001399 passed on the current main commit. Python compile/import, application smoke tests, browser JavaScript syntax, FFmpeg video/audio/subtitle mastering integration, and Blender 5 environment, character, Scene Studio and prop-interaction/handoff smoke tests all passed.
+- The FFmpeg integration test verifies a final MP4 contains video, audio and an embedded subtitle stream, with an accompanying SRT file.
 - No full production has yet been run inside the user's personal Kaggle session. A passing GitHub CI run is a code/renderer check, not proof of the time, resource and quality limits of a full episode.
 - The default renderer is low-poly/stylised 3D at previs geometry fidelity. This is not yet a full 2D drawing/rigging pipeline, photoreal generative video, deforming character animation, finger-level interaction, or phoneme-accurate lip-sync.
 - ElevenLabs voice and SFX output requires the user to supply their own API key and follow their account's quota/terms. Without the key, the runtime uses the installed offline speech fallback. The original ambient underscore is synthesised by code rather than generated from a licensed music catalogue.
 - Social publishing is not implemented.
 
-## Next validation
-- Run Python tests, browser-JS syntax checks, Blender 5 headless animation/interaction tests.
-- Fix all failures, then exercise a short one-episode brief in a real Kaggle session and inspect the final MP4, dialogue alignment, captions, audio mix, camera staging and character/prop continuity.
+## Remaining validation / boundaries
+- Run one short production from a real Kaggle session using the user's NVIDIA credentials; use the optional ElevenLabs key for studio TTS and generated sound effects. Inspect the final MP4, dialogue alignment, captions, audio mix, shot timing, camera staging and character/prop continuity.
+- Check runtime duration, Kaggle session resource limits and any ElevenLabs quota limits with an actual one-episode render.
+- This automated first release supports stylised low-poly 3D, not true 2D hand-drawn animation, photoreal generative video or broadcast-grade character acting. The 2D pipeline remains a future separate renderer.
+- Rigid low-poly rigs do not yet provide detailed finger articulation, deforming skin, motion capture or phoneme-accurate lip-sync; SFX is API-dependent and the original underscore is procedural.
