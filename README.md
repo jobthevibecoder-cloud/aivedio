@@ -4,32 +4,26 @@ An agentic short-drama and animation production workspace designed to run on **K
 
 ## Current status
 
-This is the first MVP foundation:
-- Kaggle bootstrap notebook with hidden API-key prompts (no Kaggle Secrets required).
-- FastAPI browser workspace with chat, project creation and live job progress.
-- NVIDIA tool-calling agent for project inspection, series planning, screenplay drafting and Blender previs jobs.
-- Official MCP Streamable HTTP endpoint at `/mcp/` with production tools.
-- Protected workspace login (temporary password printed once by the Kaggle launcher).
-- In-browser MP4 preview playback and downloadable project ZIP exports.
-- NVIDIA OpenAI-compatible API adapter with configurable model IDs.
-- Story-to-series planning and episode screenplay/shot breakdown.
-- Project manifests and checkpointed production jobs.
-- Blender availability detection and a low-poly previs renderer with reusable procedural home, gym, shop, school, office, medical, street, warehouse and generic-interior sets.
-- Reusable cast profiles with stable skin, hair, wardrobe and accessory choices; lightweight humanoid armatures; and keyframed blocking actions for talk, listen, walk, wave, point, sit, reach and react.
-- Per-shot performance cues linked to each visible character, including facial intent, gaze and action intensity.
-- Agentic Scene Studio: the model can design custom story props, furniture, signage, vehicles and complete set pieces; combine primitives or bounded custom meshes; choose materials and transforms; and queue Blender builds on Kaggle.
-- A project-scoped reusable asset library, revision tools, saved editable Blender scenes, preview images and optional vision-model review of each rendered scene.
-- FFmpeg-based assembly helpers and optional local speech tooling.
+The production workflow now has a connected first complete vertical slice, implemented for **stylised low-poly 3D animation**:
 
-This remains a **planning + previs vertical slice**, not a claim that a single prompt already produces broadcast-quality animation. The character rigs are lightweight rigid-part rigs for blocking; deforming skin weights, detailed fingers, phoneme lip-sync, motion capture, high-quality generative video, music licensing and social publishing remain future engines.
+- Kaggle bootstrap notebook with hidden prompts for NVIDIA and ngrok credentials, plus optional ElevenLabs API key and per-character voice-ID map.
+- FastAPI browser workspace, NVIDIA tool-calling Producer agent, MCP Streamable HTTP endpoint, job progress, project manifests, per-episode checkpoints and ZIP export.
+- One-click production from a single brief: show bible and episode slate, screenplay, storyboard, character blocking, Blender scene/prop animation, voice generation, sound design, captions, final FFmpeg MP4 mastering and saved project assets.
+- Reusable humanoid armatures with talk, listen, walk, wave, point, sit, reach, react, pick-up/put-down, carry, phone, turn and kneel blocking actions.
+- Declarative per-shot props and interactions for pick-up, reading, use, handoff, putting down, open/close and throw; camera paths and timed cuts are recorded in a timeline.
+- ElevenLabs multilingual TTS and optional ElevenLabs Sound Effects v3 when credentials are supplied; local eSpeak fallback for dialogue when ElevenLabs is not configured.
+- Original procedural ambient music underscore, FFmpeg dialogue/effects/music mixing, H.264/AAC output at 24 fps, SRT captions and embedded subtitle track.
+- Procedural home, gym, shop, school, office, medical, street, warehouse and generic interior environments; custom agent-designed props and editable Blender scene assets.
+
+**Quality boundary:** this is an automated stylised 3D animation pipeline, not photoreal video generation, a full 2D drawing/rigging engine, or broadcast-grade character animation. The current humanoid rigs use rigid low-poly body parts; detailed hand/finger articulation, deforming skin, accurate phoneme lip-sync, motion capture and cinematic generative video remain future work. Audio can use a single configured default ElevenLabs voice unless a cast voice map is supplied. eSpeak is an offline fallback, not a studio voice. API-dependent SFX requires ElevenLabs credentials. A successful CI run verifies code and Blender smoke tests; a full Kaggle production still needs to be exercised in a live user runtime before calling the output-quality milestone complete.
 
 ## Start on Kaggle
 
 1. Open the notebook at notebooks/KAGGLE_LAUNCH.ipynb in Kaggle (or create a notebook and paste the launch cell).
 2. Enable a GPU accelerator for Blender and local audio workloads.
 3. Run the launch cell.
-4. When prompted, paste your NVIDIA API key and ngrok authtoken. The prompts hide the text.
-5. Open the generated public workspace URL.
+4. Enter NVIDIA and ngrok credentials at the hidden prompts. Enter an ElevenLabs API key for studio narration and generated sound effects, or leave it blank to use the local eSpeak fallback. Optionally provide a JSON map such as `{"Achieng":"VOICE_ID_1","Malik":"VOICE_ID_2"}` so cast members have distinct voices.
+5. Open the generated public workspace URL, write a brief and select **Create & produce**. The job plans the story, writes the episode(s), renders animation, creates voice/sound, masters the MP4 and checkpoints each completed episode.
 
 The credentials are written only to /kaggle/working/.video_producer/secrets.json with restrictive file permissions. They are not written to this repository, notebook output, browser storage, or project exports. They are lost when the Kaggle working runtime is discarded, so enter them again in a new session.
 
@@ -48,6 +42,7 @@ Available MCP tools:
 - mcp_plan_series
 - mcp_draft_episode_screenplay
 - mcp_render_episode_previs
+- mcp_produce_episodes
 - mcp_read_episode_screenplay
 - mcp_list_production_skills
 - mcp_inspect_scene_workspace
@@ -76,7 +71,7 @@ Set NVIDIA_API_KEY and optionally NVIDIA_MODEL in your environment before launch
 
 ## Project layout
 
-- app/: FastAPI backend, agent, project store, jobs, UI and engine adapters.
+- app/: FastAPI backend, agent, project store, jobs, UI, scene studio and audio engine.
 - skills/: versioned producer and department instructions.
 - blender/: Blender background rendering scripts.
 - notebooks/: Kaggle launch notebook.
