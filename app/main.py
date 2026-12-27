@@ -12,6 +12,8 @@ import re
 import shutil
 import stat
 import subprocess
+import threading
+import time
 import uuid
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
@@ -43,6 +45,7 @@ JOBS: dict[str, dict[str, Any]] = {}
 # A dedicated executor gives each queued job its own asyncio event loop and
 # serializes heavy production work on a single Kaggle runtime.
 JOB_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="producer-job")
+JOB_LOCK = threading.RLock()
 
 def ensure_dirs():
     for path in (HOME, PROJECTS, STATE, EXPORTS):
@@ -243,24 +246,102 @@ def save_episode(project: dict[str, Any], number: int, episode: dict[str, Any]):
     return path
 
 def update_job(job: dict[str, Any], status=None, progress=None, stage=None, message=None, result=None, error=None):
-    if status: job["status"] = status
-    if progress is not None: job["progress"] = max(0, min(100, int(progress)))
-    if stage: job["stage"] = stage
-    if message:
-        job.setdefault("logs", []).append({"at": utc(), "message": message})
-        job["logs"] = job["logs"][-80:]
-    if result is not None: job["result"] = result
-    if error: job["error"] = error
-    job["updated_at"] = utc()
-    JOBS[job["id"]] = job
-    write_json(STATE / "jobs" / (job["id"] + ".json"), job)
+    # Audio callbacks, the job event loop and status polling can all touch one job.
+    with JOB_LOCK:
+        if status: job["status"] = status
+        if progress is not None: job["progress"] = max(0, min(100, int(progress)))
+        if stage: job["stage"] = stage
+        if message:
+            job["detail"] = str(message)[:1200]
+            job.setdefault("logs", []).append({
+                "at": utc(), "message": str(message)[:1200],
+                "stage": job.get("stage"), "progress": job.get("progress"),
+                "status": job.get("status"),
+            })
+            job["logs"] = job["logs"][-250:]
+        if result is not None: job["result"] = result
+        if error: job["error"] = str(error)[:3000]
+        job["updated_at"] = utc()
+        JOBS[job["id"]] = job
+        write_json(STATE / "jobs" / (job["id"] + ".json"), job)
+
+
+async def run_observed(job: dict[str, Any], stage: str, progress: int, label: str,
+                       function, *args, wait_hint: str = "", heartbeat_seconds: int = 12, **kwargs):
+    """Run blocking work without making the live job look frozen while it is waiting."""
+    update_job(job, "running", progress, stage, "STARTED — " + label)
+    task = asyncio.create_task(asyncio.to_thread(function, *args, **kwargs))
+    started = time.monotonic()
+    while not task.done():
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout=heartbeat_seconds)
+        except asyncio.TimeoutError:
+            elapsed = int(time.monotonic() - started)
+            suffix = (" " + wait_hint.strip()) if wait_hint else ""
+            update_job(job, "running", progress, stage,
+                       f"STILL WORKING — {label} ({elapsed}s elapsed).{suffix}")
+    return await task
+
+
+async def render_with_live_progress(job: dict[str, Any], project: dict[str, Any],
+                                    episode_path: Path, audio_manifest_path: Path,
+                                    progress_base: int, progress_span: int):
+    number = int(episode_path.stem.split("_")[-1])
+    progress_file = project_path(project["id"]) / "renders" / f"episode_{number:02d}" / "render_progress.json"
+    progress_file.parent.mkdir(parents=True, exist_ok=True)
+    progress_file.unlink(missing_ok=True)
+    stage = "Animation & rendering"
+    update_job(job, "running", progress_base + max(3, int(progress_span * 0.28)),
+               stage, f"STEP 5/6 — Starting Blender for episode {number}. The renderer will report each shot as it completes.")
+    task = asyncio.create_task(asyncio.to_thread(
+        render_previs, project, episode_path, audio_manifest_path, progress_file
+    ))
+    last_signature = None
+    last_heartbeat = time.monotonic()
+    while not task.done():
+        state = None
+        try:
+            if progress_file.is_file():
+                state = json.loads(progress_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            state = None
+        if isinstance(state, dict):
+            total = max(1, int(state.get("total_shots") or 1))
+            completed = max(0, min(total, int(state.get("completed_shots") or 0)))
+            current = max(1, min(total, int(state.get("current_shot") or min(completed + 1, total))))
+            signature = (state.get("status"), completed, current, state.get("location"))
+            if signature != last_signature:
+                fraction = 0.28 + 0.48 * (completed / total)
+                percentage = progress_base + int(progress_span * fraction)
+                if state.get("status") == "completed":
+                    message = f"BLENDER COMPLETE — Episode {number}: rendered {total} of {total} shots across the planned scenes."
+                else:
+                    location = str(state.get("location") or "story location")[:100]
+                    description = str(state.get("description") or "")[:180]
+                    message = f"BLENDER — Episode {number}, shot {current}/{total} at {location}. {description}".strip()
+                update_job(job, "running", percentage, stage, message)
+                last_signature = signature
+                last_heartbeat = time.monotonic()
+        if time.monotonic() - last_heartbeat >= 15:
+            update_job(job, "running", job.get("progress", progress_base), stage,
+                       "RENDER HEARTBEAT — Blender is still rendering on Kaggle; the next shot update appears when this shot finishes.")
+            last_heartbeat = time.monotonic()
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout=3)
+        except asyncio.TimeoutError:
+            pass
+    return await task
 
 async def run_job(job: dict[str, Any]):
     try:
         project = load_project(job["project_id"])
         if job["kind"] == "series_plan":
-            update_job(job, "running", 8, "Story development", "Reading the brief and building the series bible.")
-            plan = await asyncio.to_thread(create_series_plan, project)
+            update_job(job, "running", 5, "Story development", "STEP 1/6 — Reading the brief, genre, format and episode requirements.")
+            plan = await run_observed(
+                job, "Story development", 7, "NVIDIA is developing the series premise, season arc and episode slate",
+                create_series_plan, project,
+                wait_hint="The model runs remotely; Kaggle CPU/GPU can remain mostly idle while the response is pending."
+            )
             project["title"] = plan.get("title") or project["title"]
             project["plan"] = plan
             project["series_bible"] = plan.get("series_bible", {})
@@ -273,12 +354,21 @@ async def run_job(job: dict[str, Any]):
             ]
             project["status"] = "planned"
             save_project(project)
+            update_job(job, "running", 9, "Characters & worlds",
+                       f"STEP 2/6 — Saved {len(project['characters'])} character profiles and {len(project['locations'])} reusable locations.")
+            update_job(job, "running", 11, "Screenplay & storyboard",
+                       f"STEP 3/6 — Episode slate ready: {len(plan['episodes'])} outlines saved. Preparing the next production stage.")
             update_job(job, "completed", 100, "Series plan ready", "Series bible, characters, locations and episode outlines saved.",
                        {"title": project["title"], "episode_count": len(plan["episodes"])})
         elif job["kind"] == "episode_draft":
             number = int(job["episode_number"])
-            update_job(job, "running", 15, "Screenwriting", f"Writing episode {number} screenplay and storyboard.")
-            episode = await asyncio.to_thread(create_episode, project, number)
+            update_job(job, "running", 15, "Screenplay & storyboard", f"STEP 3/6 — Preparing the screenplay prompt for episode {number}.")
+            episode = await run_observed(
+                job, "Screenplay & storyboard", 15,
+                f"NVIDIA is drafting episode {number}: scenes, shot descriptions, dialogue, performances and props",
+                create_episode, project, number,
+                wait_hint="Waiting for the remote model response. During this request, Kaggle CPU/GPU utilization can be near zero."
+            )
             path = save_episode(project, number, episode)
             update_job(job, "completed", 100, "Screenplay ready",
                        f"Episode {number} saved with {len(episode['scenes'])} scenes.",
@@ -287,14 +377,22 @@ async def run_job(job: dict[str, Any]):
             episode_path = project_path(project["id"]) / "episodes" / f"episode_{int(job['episode_number']):02d}.json"
             if not episode_path.exists():
                 raise ValueError("Draft the episode screenplay first.")
-            update_job(job, "running", 10, "Starting Blender", "Launching Blender in background mode on Kaggle.")
-            result = await asyncio.to_thread(render_previs, project, episode_path)
+            update_job(job, "running", 10, "Animation & rendering", "STEP 5/6 — Launching Blender in background mode on Kaggle.")
+            result = await run_observed(
+                job, "Animation & rendering", 10, "Blender is building and rendering the episode preview",
+                render_previs, project, episode_path,
+                wait_hint="Blender is working in the Kaggle runtime; render duration depends on shot count and CPU/GPU."
+            )
             result = record_preview(project, int(job["episode_number"]), result)
             update_job(job, "completed", 100, "Previs ready", "Blender previs video assembled.", result)
         elif job["kind"] == "full_production":
             if not project.get("plan"):
-                update_job(job, "running", 5, "Story development", "Building the series bible, cast, locations and episode slate from the brief.")
-                plan = await asyncio.to_thread(create_series_plan, project)
+                update_job(job, "running", 5, "Story development", "STEP 1/6 — Reading the brief and defining the story world.")
+                plan = await run_observed(
+                    job, "Story development", 7, "NVIDIA is building the series bible and episode slate",
+                    create_series_plan, project,
+                    wait_hint="This is a remote NVIDIA API request. Kaggle CPU/GPU may remain idle until the response arrives."
+                )
                 project["title"] = plan.get("title") or project["title"]
                 project["plan"] = plan
                 project["series_bible"] = plan.get("series_bible", {})
@@ -307,6 +405,14 @@ async def run_job(job: dict[str, Any]):
                 ]
                 project["status"] = "planned"
                 save_project(project)
+                update_job(job, "running", 10, "Characters & worlds",
+                           f"STEP 2/6 — Saved {len(project['characters'])} character designs and {len(project['locations'])} environment profiles.")
+                update_job(job, "running", 11, "Screenplay & storyboard",
+                           f"STEP 3/6 — Saved {len(project['episodes'])} episode outlines. Starting episode production.")
+            else:
+                update_job(job, "running", 9, "Story development", "STEP 1/6 — Reusing the saved series bible and season plan.")
+                update_job(job, "running", 10, "Characters & worlds",
+                           "STEP 2/6 — Reusing saved character profiles and locations.")
             start_number = int(job["episode_number"]) if job.get("episode_number") else 1
             end_number = start_number if job.get("episode_number") else int(project["episode_count"])
             total = max(1, end_number - start_number + 1)
@@ -374,7 +480,8 @@ def start_job(project_id: str, kind: str, episode_number: int | None = None, sce
     JOB_EXECUTOR.submit(asyncio.run, run_job(job))
     return job
 
-def render_previs(project: dict[str, Any], episode_path: Path, audio_manifest_path: Path | None = None):
+def render_previs(project: dict[str, Any], episode_path: Path, audio_manifest_path: Path | None = None,
+                  progress_file: Path | None = None):
     blender, ffmpeg = shutil.which("blender"), shutil.which("ffmpeg")
     if not blender: raise RuntimeError("Blender is not installed in this Kaggle runtime.")
     if not ffmpeg: raise RuntimeError("FFmpeg is not installed in this Kaggle runtime.")
@@ -393,8 +500,11 @@ def render_previs(project: dict[str, Any], episode_path: Path, audio_manifest_pa
         "audio_timing": {"shot_durations": audio_timing.get("shot_durations", [])},
     })
     script = ROOT / "blender" / "render_previs.py"
-    proc = subprocess.run([blender, "--background", "--python-exit-code", "1", "--python", str(script), "--", "--manifest", str(manifest), "--output", str(out)],
-                          capture_output=True, text=True, timeout=3600)
+    command = [blender, "--background", "--python-exit-code", "1", "--python", str(script),
+               "--", "--manifest", str(manifest), "--output", str(out)]
+    if progress_file is not None:
+        command.extend(["--progress-file", str(progress_file)])
+    proc = subprocess.run(command, capture_output=True, text=True, timeout=3600)
     if proc.returncode:
         raise RuntimeError((proc.stderr or proc.stdout)[-4000:] or "Blender failed.")
     clips = sorted(out.glob("clip_*.mp4"))
@@ -440,37 +550,78 @@ def record_final_video(project: dict[str, Any], number: int, result: dict[str, A
 
 async def produce_episode_end_to_end(project: dict[str, Any], number: int, job: dict[str, Any], progress_base: int, progress_span: int):
     episode_path = project_path(project["id"]) / "episodes" / f"episode_{number:02d}.json"
+    script_progress = progress_base
     if not episode_path.is_file():
-        update_job(job, "running", progress_base, "Screenwriting", f"Writing episode {number} screenplay and shot plan.")
-        episode = await asyncio.to_thread(create_episode, project, number)
+        update_job(job, "running", script_progress, "Screenplay & storyboard",
+                   f"STEP 3/6 — Preparing episode {number}'s story bible, cast, location and shot instructions.")
+        episode = await run_observed(
+            job, "Screenplay & storyboard", script_progress,
+            f"NVIDIA is writing episode {number}'s complete screenplay and storyboard",
+            create_episode, project, number,
+            wait_hint="The request is being processed by NVIDIA remotely. Kaggle CPU/GPU can remain mostly idle while it waits."
+        )
+        scenes = episode.get("scenes", [])
+        shot_count = sum(len(scene.get("shots", [])) for scene in scenes if isinstance(scene, dict))
+        dialogue_count = sum(len(scene.get("dialogue", [])) for scene in scenes if isinstance(scene, dict))
+        update_job(job, "running", progress_base + max(1, int(progress_span * 0.10)),
+                   "Screenplay & storyboard",
+                   f"SCREENPLAY RECEIVED — Episode {number}: {len(scenes)} scenes, {shot_count} storyboard shots and {dialogue_count} dialogue lines. Validating and saving.")
         save_episode(project, number, episode)
         project = load_project(project["id"])
+        update_job(job, "running", progress_base + max(1, int(progress_span * 0.11)),
+                   "Screenplay & storyboard", f"SCREENPLAY SAVED — Episode {number}'s script and shot plan are now on disk.")
     else:
         episode = json.loads(episode_path.read_text(encoding="utf-8"))
+        scenes = episode.get("scenes", [])
+        shot_count = sum(len(scene.get("shots", [])) for scene in scenes if isinstance(scene, dict))
+        dialogue_count = sum(len(scene.get("dialogue", [])) for scene in scenes if isinstance(scene, dict))
+        update_job(job, "running", progress_base + max(1, int(progress_span * 0.11)),
+                   "Screenplay & storyboard",
+                   f"RESUME — Found the saved screenplay for episode {number}: {len(scenes)} scenes, {shot_count} shots and {dialogue_count} dialogue lines.")
 
     render_dir = project_path(project["id"]) / "renders" / f"episode_{number:02d}"
     audio_dir = render_dir / "audio"
-    update_job(job, "running", progress_base + max(1, int(progress_span * 0.12)),
-               "Voice and sound design", f"Generating dialogue, captions, Foley and original underscore for episode {number}.")
-    audio_manifest = await asyncio.to_thread(prepare_episode_audio, project, episode, audio_dir)
+    audio_progress = progress_base + max(2, int(progress_span * 0.12))
+    update_job(job, "running", audio_progress, "Voice & sound preparation",
+               f"STEP 4/6 — Extracting dialogue for episode {number}, assigning voices, measuring speech and preparing captions.")
+    def report_audio(message: str):
+        update_job(job, "running", audio_progress, "Voice & sound preparation", str(message))
+    audio_manifest = await run_observed(
+        job, "Voice & sound preparation", audio_progress,
+        f"Preparing dialogue, Foley, soundtrack and subtitle timings for episode {number}",
+        prepare_episode_audio, project, episode, audio_dir,
+        wait_hint="Voice or sound-effect providers may process requests remotely; the local CPU can be idle while waiting.",
+        progress_callback=report_audio,
+    )
     audio_manifest_path = audio_dir / "audio_manifest.json"
+    update_job(job, "running", progress_base + max(2, int(progress_span * 0.26)),
+               "Voice & sound preparation",
+               f"AUDIO READY — {audio_manifest.get('speech_count', 0)} dialogue tracks, "
+               f"{audio_manifest.get('sfx_count', 0)} sound effects and an original music bed prepared.")
 
-    update_job(job, "running", progress_base + max(2, int(progress_span * 0.28)),
-               "Character animation and Blender", f"Rendering animated shots and timed interactions for episode {number}.")
-    render_result = await asyncio.to_thread(render_previs, project, episode_path, audio_manifest_path)
+    render_result = await render_with_live_progress(
+        job, project, episode_path, audio_manifest_path, progress_base, progress_span
+    )
 
-    update_job(job, "running", progress_base + max(3, int(progress_span * 0.82)),
-               "Final edit and mastering", f"Editing shots, dialogue, Foley, captions and music for episode {number}.")
+    final_progress = progress_base + max(4, int(progress_span * 0.82))
+    update_job(job, "running", final_progress, "Final edit & export",
+               f"STEP 6/6 — FFmpeg is assembling episode {number}: shot sequence, dialogue, effects, music and subtitles.")
     final_path = render_dir / f"episode_{number:02d}_final.mp4"
-    final_result = await asyncio.to_thread(
+    final_result = await run_observed(
+        job, "Final edit & export", final_progress,
+        f"FFmpeg is mastering the final MP4 for episode {number}",
         assemble_final_video,
         Path(render_result["video"]), final_path, audio_manifest_path,
         Path(render_result["timeline_path"]), project.get("aspect_ratio", "9:16"),
+        wait_hint="This is local media processing on Kaggle; CPU use should rise while FFmpeg encodes and mixes."
     )
     project = load_project(project["id"])
     record_preview(project, number, render_result)
     project = load_project(project["id"])
     final_record = record_final_video(project, number, final_result)
+    update_job(job, "running", progress_base + max(5, int(progress_span * 0.99)),
+               "Final edit & export",
+               f"EPISODE {number} VERIFIED — Final MP4, audio streams, embedded captions and SRT sidecar have been saved.")
     return project, {"episode_number": number, "final_video": final_record, "audio": audio_manifest,
                      "render": render_result}
 
