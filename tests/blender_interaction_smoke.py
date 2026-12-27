@@ -75,10 +75,7 @@ apply_shot_interactions({
             "end_position": [0.70, -0.10, 0.78],
         },
     ],
-    actors,
-    props,
-    48,
-)
+}, actors, props, 48)
 apply_shot_interactions({
     "interactions": [{
         "character": "Achieng",
