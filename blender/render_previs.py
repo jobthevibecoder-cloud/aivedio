@@ -350,7 +350,11 @@ def apply_shot_interactions(shot, actors, props, frames):
             if receiver is None and receiver_name:
                 receiver = next((value for key, value in actors.items()
                                  if receiver_name in key or key in receiver_name), None)
-            transfer_frame = max(start + 1, min(end, int(item.get("transfer_frame", (start + end) // 2))))
+            try:
+                requested_transfer = int(item.get("transfer_frame", (start + end) // 2))
+            except (TypeError, ValueError):
+                requested_transfer = (start + end) // 2
+            transfer_frame = max(start + 1, min(end, requested_transfer))
             sample_frames = sorted(set(list(range(start + 1, end + 1, max(1, (end - start) // 6))) + [end, transfer_frame]))
             for frame in sample_frames:
                 current_actor = receiver if action == "hand_over" and receiver is not None and frame >= transfer_frame else actor
