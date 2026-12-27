@@ -48,6 +48,14 @@ Build an agentic animation and video production studio. A single creative brief 
 - The Kaggle notebook pulls the latest `main` branch at the start of its launch cell. Rerunning the same notebook cell will therefore receive these fixes; live tunnel/production acceptance still needs confirmation in the user's Kaggle session.
 - Verification run for the scheduler and ngrok restart regression tests: pending GitHub Actions.
 
+## Live production observability — 2026-12-27
+
+- Added six ordered production stages matching the real execution order: story, characters/worlds, screenplay/storyboard, voice/sound preparation, animation/rendering, final edit/export.
+- Job events now include stage, progress and state metadata; the browser replays each new activity event chronologically instead of only displaying the latest message.
+- Added timed heartbeats while long blocking model, voice/audio, Blender and FFmpeg operations are running. NVIDIA API waits explicitly say that Kaggle CPU/GPU can remain idle while remote inference is pending; Blender emits per-shot progress through a runtime JSON sidecar.
+- Audio preparation reports dialogue-line and scene-effect progress. The Blender renderer reports the current shot, location and completed-shot count. The UI keeps a scrollable live event feed.
+- A real production run is still required to validate end-to-end timing and output inside a Kaggle session.
+
 ## Verification and known limitations
 
 - GitHub Actions run 52109001399 passed on pipeline commit bcdd64b7cada5661c31fdca9b84ef8d42bcbd0b0 (the subsequently committed README/progress changes do not alter application code). Python compile/import, application smoke tests, browser JavaScript syntax, FFmpeg video/audio/subtitle mastering integration, and Blender 5 environment, character, Scene Studio and prop-interaction/handoff smoke tests all passed.
