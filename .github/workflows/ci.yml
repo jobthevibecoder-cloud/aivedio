@@ -23,3 +23,14 @@ jobs:
         run: python -c "from app.main import app; print(app.title)"
       - name: Run smoke tests
         run: python -m pytest -q
+
+  blender-environments:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blender
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y blender
+      - name: Build every procedural environment in headless Blender
+        run: blender --background --python tests/blender_environment_smoke.py
