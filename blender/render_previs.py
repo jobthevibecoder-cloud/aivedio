@@ -203,6 +203,161 @@ def resolve_performance(name, shot):
     }
 
 
+
+
+def _safe_position(value, fallback):
+    if not isinstance(value, (list, tuple)) or len(value) != 3:
+        return tuple(fallback)
+    try:
+        return tuple(max(-8.0, min(8.0, float(item))) for item in value)
+    except (TypeError, ValueError):
+        return tuple(fallback)
+
+
+def _prop_material(name, value):
+    palette = {
+        "paper": (0.88, 0.86, 0.77), "white": (0.88, 0.86, 0.78),
+        "black": (0.025, 0.035, 0.05), "phone": (0.025, 0.035, 0.05),
+        "wood": (0.30, 0.14, 0.06), "brown": (0.28, 0.13, 0.06),
+        "red": (0.58, 0.07, 0.06), "blue": (0.06, 0.18, 0.42),
+        "green": (0.06, 0.30, 0.16), "metal": (0.30, 0.34, 0.39),
+    }
+    if isinstance(value, (list, tuple)) and len(value) == 3:
+        color = tuple(max(0.0, min(1.0, float(x))) for x in value)
+    else:
+        text = str(value or "").lower()
+        color = next((rgb for word, rgb in palette.items() if word in text), (0.34, 0.22, 0.12))
+    return HELPERS["mat"](name + " · material", color, 0.82)
+
+
+def spawn_story_props(raw_props, actors, shot):
+    """Build a capped library of safe, lightweight story props for shot blocking."""
+    import bpy
+
+    props = {}
+    if not isinstance(raw_props, list):
+        return props
+    actor_names = list(actors)
+    base_x = actors[actor_names[0]]["rig"].location.x if actor_names else 0.0
+    for index, raw in enumerate(raw_props[:12], 1):
+        if isinstance(raw, str):
+            spec = {"name": raw}
+        elif isinstance(raw, dict):
+            spec = raw
+        else:
+            continue
+        name = str(spec.get("name") or f"Prop {index}")[:70]
+        kind = str(spec.get("type") or spec.get("kind") or name).lower()
+        position = _safe_position(spec.get("position"), (base_x + 1.1, -0.15, 0.78))
+        material = _prop_material(name, spec.get("color") or kind)
+        cube_fn, sphere_fn, cylinder_fn = HELPERS["cube"], HELPERS["sphere"], HELPERS["cylinder"]
+        if any(word in kind for word in ("paper", "bill", "letter", "document", "book", "file")):
+            obj = cube_fn(name, position, (0.40, 0.025, 0.58), material, 0.008)
+            obj["producer_prop_type"] = "paper"
+        elif any(word in kind for word in ("phone", "mobile", "remote")):
+            obj = cube_fn(name, position, (0.19, 0.065, 0.35), material, 0.025)
+            screen = cube_fn(name + " · screen", (position[0], position[1] - 0.036, position[2] + 0.015),
+                             (0.15, 0.008, 0.28), HELPERS["mat"](name + " · glass", (0.08, 0.12, 0.17), 0.18), 0.008)
+            screen.parent = obj
+            screen.location = (0.0, -0.56, 0.04)
+            obj["producer_prop_type"] = "phone"
+        elif any(word in kind for word in ("cup", "mug", "bottle", "glass")):
+            obj = cylinder_fn(name, (position[0], position[1], position[2] - 0.16),
+                              (position[0], position[1], position[2] + 0.16), 0.10, material)
+            obj["producer_prop_type"] = "container"
+        elif any(word in kind for word in ("bag", "backpack", "suitcase")):
+            obj = cube_fn(name, position, (0.42, 0.25, 0.48), material, 0.06)
+            strap = cube_fn(name + " · strap", (position[0], position[1] + 0.13, position[2]),
+                            (0.30, 0.035, 0.40), HELPERS["mat"](name + " · strap material", (0.08, 0.07, 0.06)), 0.02)
+            strap.parent = obj
+            strap.location = (0.0, 0.56, 0.0)
+            obj["producer_prop_type"] = "bag"
+        elif any(word in kind for word in ("ball", "football", "orange")):
+            obj = sphere_fn(name, position, (0.18, 0.18, 0.18), material)
+            obj["producer_prop_type"] = "ball"
+        else:
+            scale = spec.get("scale")
+            if isinstance(scale, (list, tuple)) and len(scale) == 3:
+                dims = tuple(max(0.04, min(2.5, float(v))) for v in scale)
+            else:
+                dims = (0.28, 0.20, 0.28)
+            obj = cube_fn(name, position, dims, material, min(0.035, min(dims) / 8))
+            obj["producer_prop_type"] = "generic"
+        obj["producer_prop_name"] = name
+        props[name.casefold()] = obj
+    return props
+
+
+def _hand_world_position(character, side, frame):
+    import bpy
+
+    bpy.context.scene.frame_set(frame)
+    bpy.context.view_layer.update()
+    rig = character["rig"]
+    bone = rig.pose.bones.get("hand." + ("L" if str(side).upper().startswith("L") else "R"))
+    if bone is None:
+        return rig.matrix_world.translation.copy()
+    return (rig.matrix_world @ bone.matrix).translation + Vector((0.0, -0.10, 0.0))
+
+
+def apply_shot_interactions(shot, actors, props, frames):
+    """Animate supported pick-up, carry, handoff, reading and door-like prop beats."""
+    import bpy
+
+    interactions = shot.get("interactions") or []
+    if not isinstance(interactions, list):
+        return
+    scene = bpy.context.scene
+    for item in interactions[:20]:
+        if not isinstance(item, dict):
+            continue
+        prop_name = str(item.get("prop") or "").casefold()
+        prop = props.get(prop_name)
+        if prop is None:
+            prop = next((obj for key, obj in props.items() if prop_name and (prop_name in key or key in prop_name)), None)
+        if prop is None:
+            continue
+        actor_name = str(item.get("character") or next(iter(actors), "")).casefold()
+        actor = actors.get(actor_name)
+        if actor is None:
+            actor = next((value for key, value in actors.items() if actor_name in key or key in actor_name), None)
+        if actor is None:
+            continue
+        action = str(item.get("action") or "pick_up").lower().replace("-", "_").replace(" ", "_")
+        side = "L" if str(item.get("hand") or "R").upper().startswith("L") else "R"
+        start = max(1, min(frames - 1, int(item.get("start_frame", max(2, frames // 3)))))
+        end = max(start + 1, min(frames, int(item.get("end_frame", max(start + 1, frames * 2 // 3)))))
+        rest = _safe_position(item.get("rest_position"), tuple(prop.location))
+        prop.location = rest
+        prop.keyframe_insert(data_path="location", frame=1)
+        if action in ("open", "close", "turn"):
+            prop.rotation_euler.z = 0.0 if action == "open" else math.radians(75)
+            prop.keyframe_insert(data_path="rotation_euler", frame=1)
+            prop.rotation_euler.z = math.radians(75) if action == "open" else 0.0
+            prop.keyframe_insert(data_path="rotation_euler", frame=end)
+            continue
+        if action in ("pick_up", "pickup", "hold", "read", "use", "use_phone", "hand_over", "put_down", "carry"):
+            hand_point = _hand_world_position(actor, side, start)
+            prop.location = hand_point
+            prop.keyframe_insert(data_path="location", frame=start)
+            # Sample the hand pose during the hold so the prop follows the animated character.
+            for frame in range(start + 1, end + 1, max(1, (end - start) // 6)):
+                prop.location = _hand_world_position(actor, side, frame)
+                prop.keyframe_insert(data_path="location", frame=frame)
+            if action == "put_down":
+                scene.frame_set(end)
+                prop.location = _safe_position(item.get("end_position"), rest)
+                prop.keyframe_insert(data_path="location", frame=end)
+        elif action == "throw":
+            hand_point = _hand_world_position(actor, side, start)
+            prop.location = hand_point
+            prop.keyframe_insert(data_path="location", frame=start)
+            target = _safe_position(item.get("end_position"), (hand_point.x + 1.6, hand_point.y, max(0.2, hand_point.z)))
+            prop.location = target
+            prop.keyframe_insert(data_path="location", frame=frames)
+
+
+
 def render_one(shot, index, out_dir, ratio, manifest):
     clear_scene()
     scene = bpy.context.scene
@@ -226,11 +381,11 @@ def render_one(shot, index, out_dir, ratio, manifest):
     profile = build_environment(location, HELPERS)
     add_environment_lighting(profile)
 
-    seconds = max(1.5, min(float(shot.get("duration_seconds", 3)), 6))
+    seconds = max(1.5, min(float(shot.get("duration_seconds", 4)), 14))
     frames = max(18, int(seconds * scene.render.fps))
     scene.frame_start, scene.frame_end = 1, frames
 
-    actors = []
+    actors = {}
     names = shot.get("characters") or ["Lead"]
     visible_names = names[:3]
     if len(visible_names) >= 3:
@@ -243,9 +398,21 @@ def render_one(shot, index, out_dir, ratio, manifest):
         x = stages[actor_index]
         character_profile = resolve_character(name, manifest)
         character = build_character(character_profile, x, HELPERS)
+        blocking = next((b for b in (shot.get("blocking") or [])
+                         if isinstance(b, dict) and str(b.get("character", "")).casefold() == str(name).casefold()), None)
+        if blocking and isinstance(blocking.get("position"), (list, tuple)) and len(blocking["position"]) == 3:
+            character["rig"].location = _safe_position(blocking["position"], (x, 0, 0))
+        if blocking and blocking.get("rotation") is not None:
+            try:
+                character["rig"].rotation_euler.z = math.radians(max(-180, min(180, float(blocking["rotation"]))))
+            except (TypeError, ValueError):
+                pass
         performance = resolve_performance(name, shot)
         animate_character(character, performance, frames)
-        actors.append(character)
+        actors[str(name).casefold()] = character
+
+    props = spawn_story_props(shot.get("props") or [], actors, shot)
+    apply_shot_interactions(shot, actors, props, frames)
 
     bpy.ops.object.camera_add(location=(0, -9, 3.4))
     camera = bpy.context.object
@@ -263,15 +430,29 @@ def render_one(shot, index, out_dir, ratio, manifest):
     camera.rotation_euler = (target - camera.location).to_track_quat("-Z", "Y").to_euler()
     scene.camera = camera
 
-    camera.keyframe_insert(data_path="location", frame=1)
-    camera.keyframe_insert(data_path="rotation_euler", frame=1)
-    movement = str(shot.get("camera_movement", "static")).lower()
-    if movement == "push-in":
-        camera.location.y += 0.35
-    elif movement in ("pan", "tracking"):
-        camera.location.x += 0.35
-    camera.keyframe_insert(data_path="location", frame=frames)
-    camera.keyframe_insert(data_path="rotation_euler", frame=frames)
+    camera_path = shot.get("camera_path") if isinstance(shot.get("camera_path"), list) else []
+    if camera_path:
+        for point in camera_path[:8]:
+            if not isinstance(point, dict):
+                continue
+            frame = max(1, min(frames, int(point.get("frame", 1))))
+            if point.get("position") is not None:
+                camera.location = _safe_position(point.get("position"), tuple(camera.location))
+            if point.get("target") is not None:
+                target = Vector(_safe_position(point.get("target"), (0, 0, 1.35)))
+                camera.rotation_euler = (target - camera.location).to_track_quat("-Z", "Y").to_euler()
+            camera.keyframe_insert(data_path="location", frame=frame)
+            camera.keyframe_insert(data_path="rotation_euler", frame=frame)
+    else:
+        camera.keyframe_insert(data_path="location", frame=1)
+        camera.keyframe_insert(data_path="rotation_euler", frame=1)
+        movement = str(shot.get("camera_movement", "static")).lower()
+        if movement == "push-in":
+            camera.location.y += 0.35
+        elif movement in ("pan", "tracking"):
+            camera.location.x += 0.35
+        camera.keyframe_insert(data_path="location", frame=frames)
+        camera.keyframe_insert(data_path="rotation_euler", frame=frames)
 
     folder = out_dir / ("shot_%03d" % index)
     folder.mkdir(parents=True, exist_ok=True)
@@ -282,6 +463,7 @@ def render_one(shot, index, out_dir, ratio, manifest):
         shutil.which("ffmpeg"), "-y", "-framerate", "12", "-i", str(folder / "frame_%04d.png"),
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(clip)
     ], check=True, capture_output=True)
+    return frames / scene.render.fps
 
 
 def main():
@@ -310,10 +492,19 @@ def main():
         raise RuntimeError("No storyboard shots found.")
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
+    requested_durations = manifest.get("audio_timing", {}).get("shot_durations", [])
+    timeline = []
+    offset = 0.0
     for index, shot in enumerate(shots, 1):
-        render_one(shot, index, output, manifest.get("aspect_ratio", "9:16"), manifest)
+        if index <= len(requested_durations):
+            shot["duration_seconds"] = max(float(shot.get("duration_seconds", 4)), float(requested_durations[index - 1]))
+        duration = render_one(shot, index, output, manifest.get("aspect_ratio", "9:16"), manifest)
+        timeline.append({"index": index, "offset": round(offset, 3), "duration": round(duration, 3),
+                         "location": str(shot.get("scene_location", {}).get("name", ""))})
+        offset += duration
+    (output / "render_timeline.json").write_text(json.dumps({"shots": timeline, "duration_seconds": round(offset, 3)}, indent=2), encoding="utf-8")
     place_count = len({str(x.get("scene_location", {}).get("name", "")) for x in shots})
-    print("Rendered", len(shots), "shots across", place_count, "story locations with reusable rigged characters.")
+    print("Rendered", len(shots), "shots across", place_count, "story locations with rigged characters, props and timed interactions.")
 
 
 if __name__ == "__main__":
