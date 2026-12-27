@@ -41,6 +41,13 @@ Build an agentic animation and video production studio. A single creative brief 
 - Raised the minimum pyngrok version to 9.1.5 and added a regression test that checks the endpoint arguments and ensures the legacy schemes option is absent.
 - GitHub Actions verification for this launcher fix is pending; a live Kaggle tunnel test is still required.
 
+## Runtime scheduler and ngrok restart fixes — 2026-12-27
+
+- Fixed job scheduling from synchronous FastAPI routes and MCP worker contexts: production jobs now run in a dedicated single-worker executor, each with its own asyncio event loop. Added a regression test for scheduling from a synchronous context.
+- Fixed Kaggle relaunch after an earlier successful ngrok auth setup: the launcher recreates its app-owned, isolated `ngrok.yml` before adding the currently supplied authtoken, avoiding ngrok's "Authtoken already set in configuration file" failure. The credential source remains the permission-restricted runtime `secrets.json`.
+- The Kaggle notebook pulls the latest `main` branch at the start of its launch cell. Rerunning the same notebook cell will therefore receive these fixes; live tunnel/production acceptance still needs confirmation in the user's Kaggle session.
+- Verification run for the scheduler and ngrok restart regression tests: pending GitHub Actions.
+
 ## Verification and known limitations
 
 - GitHub Actions run 52109001399 passed on pipeline commit bcdd64b7cada5661c31fdca9b84ef8d42bcbd0b0 (the subsequently committed README/progress changes do not alter application code). Python compile/import, application smoke tests, browser JavaScript syntax, FFmpeg video/audio/subtitle mastering integration, and Blender 5 environment, character, Scene Studio and prop-interaction/handoff smoke tests all passed.
