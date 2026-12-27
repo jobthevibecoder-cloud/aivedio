@@ -231,7 +231,8 @@ def _generate_sfx(prompt: str, target: Path, duration_seconds: float = 4.0) -> b
     return True
 
 
-def prepare_episode_audio(project: dict[str, Any], episode: dict[str, Any], output_dir: Path) -> dict[str, Any]:
+def prepare_episode_audio(project: dict[str, Any], episode: dict[str, Any], output_dir: Path,
+                          progress_callback=None) -> dict[str, Any]:
     """Create per-line speech, timed shot lengths, Foley and an original music bed."""
     output_dir = Path(output_dir)
     speech_dir = output_dir / "speech"
@@ -249,6 +250,9 @@ def prepare_episode_audio(project: dict[str, Any], episode: dict[str, Any], outp
     flattened = _collect_shots(episode)
     if not flattened:
         raise ValueError("The screenplay has no storyboard shots to produce.")
+    total_dialogue = sum(len(item["dialogue"]) for item in flattened)
+    if progress_callback:
+        progress_callback(f"AUDIO STEP 1/4 — Found {total_dialogue} dialogue lines across {len(flattened)} shots.")
     for shot_number, item in enumerate(flattened, 1):
         planned = max(1.5, min(14.0, float(item["shot"].get("duration_seconds", 4) or 4)))
         cursor = 0.15
@@ -260,6 +264,8 @@ def prepare_episode_audio(project: dict[str, Any], episode: dict[str, Any], outp
             speech_index += 1
             profile = characters.get(speaker.casefold(), {})
             voice_id = str(profile.get("voice_id") or voices.get(speaker.casefold()) or default_voice)
+            if progress_callback:
+                progress_callback(f"AUDIO STEP 2/4 — Generating dialogue {speech_index}/{total_dialogue} for {speaker}.")
             file_path, engine = _speech_to_file(
                 text_value, voice_id, project.get("language", "English"), speech_dir, speech_index,
             )
@@ -279,6 +285,8 @@ def prepare_episode_audio(project: dict[str, Any], episode: dict[str, Any], outp
             cursor += line_duration + 0.22
             if "eSpeak" in engine:
                 warnings.append("Offline eSpeak voice used for " + speaker + ". Add ElevenLabs credentials and voice IDs for studio voices.")
+            if progress_callback:
+                progress_callback(f"AUDIO — Dialogue {speech_index}/{total_dialogue} ready for {speaker} ({engine}).")
         shot_durations.append(round(min(14.0, max(planned, cursor + 0.25 if item["dialogue"] else planned)), 3))
 
     # Use explicit scene sound-design prompts when present. Limit API usage to one effect per scene.
@@ -288,6 +296,8 @@ def prepare_episode_audio(project: dict[str, Any], episode: dict[str, Any], outp
         first_shot_by_scene.setdefault(item["scene_index"], shot_number)
     if _secret("ELEVENLABS_API_KEY") and os.getenv("ENABLE_SFX_GENERATION", "1") != "0":
         for scene_index, scene in enumerate(episode.get("scenes", []), 1):
+            if progress_callback:
+                progress_callback(f"AUDIO STEP 3/4 — Designing sound effect for scene {scene_index}/{len(episode.get('scenes', []))}.")
             design = scene.get("sound_design") if isinstance(scene.get("sound_design"), list) else []
             prompt = next((str(entry.get("prompt", "")).strip() for entry in design
                            if isinstance(entry, dict) and str(entry.get("prompt", "")).strip()), "")
@@ -304,6 +314,8 @@ def prepare_episode_audio(project: dict[str, Any], episode: dict[str, Any], outp
 
     planned_total = sum(shot_durations)
     music_file = output_dir / "original_underscore.wav"
+    if progress_callback:
+        progress_callback("AUDIO STEP 4/4 — Creating the original music underscore and assembling timed audio tracks.")
     _write_music_loop(music_file, planned_total + 1.0, project.get("genre", "drama"))
     manifest = {
         "version": 1,
@@ -319,6 +331,8 @@ def prepare_episode_audio(project: dict[str, Any], episode: dict[str, Any], outp
     }
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / "audio_manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    if progress_callback:
+        progress_callback(f"AUDIO COMPLETE — Saved {len(tracks)} dialogue tracks, {len(sfx)} sound effects and subtitle timing data.")
     return manifest
 
 
