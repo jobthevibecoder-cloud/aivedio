@@ -11,7 +11,7 @@ The production workflow now has a connected first complete vertical slice, imple
 - One-click production from a single brief: show bible and episode slate, screenplay, storyboard, character blocking, Blender scene/prop animation, voice generation, sound design, captions, final FFmpeg MP4 mastering and saved project assets.
 - Reusable humanoid armatures with talk, listen, walk, wave, point, sit, reach, react, pick-up/put-down, carry, phone, turn and kneel blocking actions.
 - Declarative per-shot props and interactions for pick-up, reading, use, handoff, putting down, open/close and throw; camera paths and timed cuts are recorded in a timeline.
-- ElevenLabs multilingual TTS and optional ElevenLabs Sound Effects v3 when credentials are supplied; local eSpeak fallback for dialogue when ElevenLabs is not configured.
+- ElevenLabs TTS when credentials are supplied (Multilingual v2 for its supported languages and v3 for Swahili/Kiswahili), per-character voice IDs, optional ElevenLabs Sound Effects v3, and local eSpeak fallback for dialogue when ElevenLabs is not configured.
 - Original procedural ambient music underscore, FFmpeg dialogue/effects/music mixing, H.264/AAC output at 24 fps, SRT captions and embedded subtitle track.
 - Procedural home, gym, shop, school, office, medical, street, warehouse and generic interior environments; custom agent-designed props and editable Blender scene assets.
 
