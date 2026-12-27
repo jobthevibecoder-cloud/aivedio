@@ -31,14 +31,23 @@ profile = {
     },
     "signature_accessory": "small gold earrings",
 }
-actor = build_character(profile, 0.0, HELPERS)
+actor = build_character(profile, -0.65, HELPERS)
+receiver_profile = {
+    "name": "Malik",
+    "skin_tone": "medium brown",
+    "hairstyle": "short hair",
+    "hair_color": "black",
+    "wardrobe": {"top_color": "red", "bottom_color": "charcoal", "shoes_color": "white"},
+}
+receiver = build_character(receiver_profile, 0.65, HELPERS)
 animate_character(actor, {
     "character": "Achieng",
     "action": "pick up",
     "facial_expression": "worried",
     "intensity": 0.8,
 }, 48)
-actors = {"achieng": actor}
+animate_character(receiver, {"character": "Malik", "action": "reach", "intensity": 0.7}, 48)
+actors = {"achieng": actor, "malik": receiver}
 props = spawn_story_props([{
     "name": "Electricity bill",
     "type": "paper",
@@ -68,6 +77,17 @@ apply_shot_interactions({
             "start_frame": 30,
             "end_frame": 43,
             "end_position": [0.70, -0.10, 0.78],
+        },
+        {
+            "character": "Achieng",
+            "to_character": "Malik",
+            "prop": "Electricity bill",
+            "action": "hand_over",
+            "hand": "R",
+            "to_hand": "L",
+            "start_frame": 8,
+            "transfer_frame": 26,
+            "end_frame": 45,
         },
     ],
     actors,
