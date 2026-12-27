@@ -24,6 +24,15 @@ def get_args():
 def clear_scene():
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.object.delete(use_global=False)
+    # Each shot rebuilds its set. Remove orphaned datablocks so long episodes
+    # do not retain unused meshes, materials, curves, cameras or lights.
+    for collection in (
+        bpy.data.meshes, bpy.data.curves, bpy.data.materials,
+        bpy.data.cameras, bpy.data.lights,
+    ):
+        for block in list(collection):
+            if block.users == 0:
+                collection.remove(block)
 
 
 def mat(name, color, roughness=0.72, metallic=0.0):

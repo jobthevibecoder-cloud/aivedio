@@ -21,7 +21,9 @@ HELPERS = {
 }
 
 LOCATIONS = [
-    {"name": "Achieng family home", "environment_type": "home", "description": "Warm living room with sofa, kitchen and family pictures", "lighting_mood": "golden evening"},
+    {"name": "Achieng family home", "environment_type": "home", "description": "Kitchen with cabinets and dining table", "lighting_mood": "golden evening"},
+    {"name": "Mama's living room", "environment_type": "home", "description": "Lived-in family room with sofa, television and rug"},
+    {"name": "Achieng's bedroom", "environment_type": "home", "description": "Bedroom with bed, pillows and bedside lamp"},
     {"name": "Iron House Gym", "environment_type": "gym", "description": "Weight room with squat rack, dumbbells and mirrors"},
     {"name": "Kariobangi Market", "environment_type": "shop", "description": "Busy retail shop with counter and shelving"},
     {"name": "Mwangaza Primary School", "environment_type": "school", "description": "Classroom with teaching board and student desks"},
