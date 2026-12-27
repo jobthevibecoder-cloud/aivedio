@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hmac
 import json
 import os
 import re
@@ -16,6 +18,8 @@ from typing import Any
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import Response
 from openai import OpenAI
 from pydantic import BaseModel, Field
 
@@ -94,15 +98,21 @@ def skill(name: str):
     return path.read_text(encoding="utf-8") if path.exists() else ""
 
 def make_json(system: str, user: str):
-    response = llm().chat.completions.create(
-        model=MODEL,
-        messages=[
-            {"role": "system", "content": system + "\nReturn one valid JSON object only, without Markdown fences."},
-            {"role": "user", "content": user},
-        ],
-        temperature=0.35,
-        response_format={"type": "json_object"},
-    )
+    client = llm()
+    messages = [
+        {"role": "system", "content": system + "\nReturn one valid JSON object only, without Markdown fences."},
+        {"role": "user", "content": user},
+    ]
+    try:
+        response = client.chat.completions.create(
+            model=MODEL, messages=messages, temperature=0.35,
+            response_format={"type": "json_object"},
+        )
+    except Exception as error:
+        # Some OpenAI-compatible model endpoints do not implement response_format.
+        if "response_format" not in str(error).lower() and "json_object" not in str(error).lower():
+            raise
+        response = client.chat.completions.create(model=MODEL, messages=messages, temperature=0.25)
     raw = response.choices[0].message.content or "{}"
     try:
         value = json.loads(raw)
@@ -330,7 +340,23 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=8000)
     history: list[dict[str, str]] = Field(default_factory=list)
 
-app = FastAPI(title="AI Video Producer Studio", version="0.1.0")
+class WorkspacePasswordGate(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        password = os.getenv("VIDEO_PRODUCER_PASSWORD", "")
+        if not password:
+            return await call_next(request)
+        expected = "Basic " + base64.b64encode(("producer:" + password).encode("utf-8")).decode("ascii")
+        supplied = request.headers.get("authorization", "")
+        if not hmac.compare_digest(supplied, expected):
+            return Response(
+                "Workspace login required.",
+                status_code=401,
+                headers={"WWW-Authenticate": 'Basic realm="AI Video Producer Studio"'},
+            )
+        return await call_next(request)
+
+app = FastAPI(title="AI Video Producer Studio", version="0.1.1")
+app.add_middleware(WorkspacePasswordGate)
 STATIC = ROOT / "app" / "static"
 app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
 

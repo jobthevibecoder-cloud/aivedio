@@ -21,7 +21,11 @@ def clear_scene():
 def mat(name, color, roughness=0.72):
     value = bpy.data.materials.new(name)
     value.diffuse_color = (*color, 1)
-    value.roughness = roughness
+    value.use_nodes = True
+    shader = value.node_tree.nodes.get("Principled BSDF") if value.node_tree else None
+    if shader:
+        shader.inputs["Base Color"].default_value = (*color, 1)
+        shader.inputs["Roughness"].default_value = roughness
     return value
 
 def cube(name, loc, dims, material, bevel=0):
