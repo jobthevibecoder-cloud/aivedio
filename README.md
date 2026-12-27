@@ -15,6 +15,8 @@ The production workflow now has a connected first complete vertical slice, imple
 - Original procedural ambient music underscore, FFmpeg dialogue/effects/music mixing, H.264/AAC output at 24 fps, SRT captions and embedded subtitle track.
 - Procedural home, gym, shop, school, office, medical, street, warehouse and generic interior environments; custom agent-designed props and editable Blender scene assets.
 
+**Verification:** the current GitHub Actions workflow has passed for the integrated Python, FFmpeg mastering, browser JavaScript and Blender 5 smoke tests. The remaining acceptance test is a real one-episode production launched inside Kaggle with the user's model/audio credentials.
+
 **Quality boundary:** this is an automated stylised 3D animation pipeline, not photoreal video generation, a full 2D drawing/rigging engine, or broadcast-grade character animation. The current humanoid rigs use rigid low-poly body parts; detailed hand/finger articulation, deforming skin, accurate phoneme lip-sync, motion capture and cinematic generative video remain future work. Audio can use a single configured default ElevenLabs voice unless a cast voice map is supplied. eSpeak is an offline fallback, not a studio voice. API-dependent SFX requires ElevenLabs credentials. A successful CI run verifies code and Blender smoke tests; a full Kaggle production still needs to be exercised in a live user runtime before calling the output-quality milestone complete.
 
 ## Start on Kaggle
