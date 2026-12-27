@@ -8,7 +8,7 @@ Build an agentic animation and video production studio. A single creative brief 
 ## Repository baseline
 - Public repository: https://github.com/jobthevibecoder-cloud/aivedio
 - Default branch: main
-- Runtime: Kaggle notebook + FastAPI workspace + NVIDIA tool-calling agent + MCP + Blender + FFmpeg.
+- Runtime: Kaggle notebook + FastAPI workspace + NVIDIA tool-calling agent + MCP + Blender + FFmpeg. CUDA GPU is optional; CPU-only runtime is supported, with slower renders.
 - Credentials are entered via hidden prompts and stored only in the Kaggle runtime.
 
 ## Milestones
