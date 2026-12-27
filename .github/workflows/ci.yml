@@ -40,3 +40,5 @@ jobs:
         run: blender --background --python-exit-code 1 --python tests/blender_character_smoke.py
       - name: Generate a custom scene and save its preview and Blender file
         run: LIBGL_ALWAYS_SOFTWARE=1 blender --background --python-exit-code 1 --python tests/blender_scene_studio_smoke.py
+      - name: Animate prop pick-up and put-down interactions
+        run: blender --background --python-exit-code 1 --python tests/blender_interaction_smoke.py
