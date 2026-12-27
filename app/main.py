@@ -152,11 +152,11 @@ Return this JSON structure:
 {{
  "title":"...", "logline":"...", "premise":"...", "themes":["..."], "tone":"...",
  "series_bible":{{"world":"...","central_conflict":"...","season_arc":"...","visual_language":"...","continuity_rules":["..."]}},
- "characters":[{{"name":"...","role":"...","age_range":"...","visual_description":"...","personality":"...","motivation":"...","voice_notes":"...","continuity_rules":["..."]}}],
+ "characters":[{{"name":"...","role":"...","age_range":"...","visual_description":"...","body_type":"...","skin_tone":"...","hairstyle":"...","hair_color":"...","facial_features":"...","personality":"...","motivation":"...","voice_notes":"...","wardrobe":{{"top_color":"...","bottom_color":"...","shoes_color":"...","accent_color":"..."}},"signature_accessory":"...","continuity_rules":["..."]}}],
  "locations":[{{"name":"...","environment_type":"home|gym|shop|school|office|medical|street|warehouse|interior","description":"Detailed, physically buildable set description: architecture, floor and wall materials, layout, doors, windows, fixed furniture, background and foreground zones.","lighting_mood":"time of day, practical light sources, colour temperature and emotional atmosphere","reusable_elements":["5-8 specific, story-relevant objects or architectural details that should recur consistently"]}}],
  "episodes":[{{"number":1,"title":"...","logline":"...","summary":"...","key_beats":["..."],"cliffhanger":"..."}}]
 }}
-Return exactly {project['episode_count']} episodes. Preserve names and character designs. Make location descriptions visually specific and consistent; avoid generic phrases such as 'a room' or 'a street'. Each location must have a stable environment_type, 5-8 identifiable reusable elements, a clear floor plan, architectural details and a motivated lighting mood. Each episode must advance the overall season arc. Do not copy existing films, shows or protected characters.
+Return exactly {project['episode_count']} episodes. Preserve names and character designs. Give every main character a production-ready visual profile: a clear body type, skin tone, hairstyle and hair colour, distinctive facial features, specific wardrobe colours, and one signature accessory where appropriate. Use stable descriptive values rather than vague phrases, and keep the profile consistent through the season. Make location descriptions visually specific and consistent; avoid generic phrases such as 'a room' or 'a street'. Each location must have a stable environment_type, 5-8 identifiable reusable elements, a clear floor plan, architectural details and a motivated lighting mood. Each episode must advance the overall season arc. Do not copy existing films, shows or protected characters.
 """
     plan = make_json(system, user)
     eps = plan.get("episodes")
@@ -192,11 +192,11 @@ Return JSON:
    "dialogue":[{{"character":"...","line":"...","emotion":"...","delivery":"..."}}],
    "shots":[{{"shot_number":1,"shot_type":"wide|medium|close-up|over-the-shoulder|insert",
      "camera_movement":"static|push-in|pan|tracking|handheld","camera_angle":"...",
-     "visual_description":"...","character_action":"...","duration_seconds":3,"mood":"..."}}]
+     "visual_description":"...","character_action":"...","performances":[{{"character":"...","action":"idle|talk|walk|sit|point|reach|wave|react|listen","gesture":"...","facial_expression":"neutral|happy|sad|angry|surprised|worried|determined","gaze":"...","intensity":0.7}}],"duration_seconds":3,"mood":"..."}}]
  }}],
  "continuity_notes":["..."]
 }}
-Create enough material for the target duration. Include 2-5 shots per scene. In each shot, describe the set details visible in frame and how the characters use nearby furniture or props. Respect the approved environment design and location reusable elements. Do not invent new recurring characters or locations without a story reason.
+Create enough material for the target duration. Include 2-5 shots per scene. In each shot, describe the set details visible in frame and how the characters use nearby furniture or props. Respect the approved environment design and location reusable elements. Add one performances entry for every visible character; select an action from the supported list, and give a concise gesture, facial expression, gaze direction and intensity between 0 and 1. Match the performance to the action and dialogue rather than assigning everyone the same movement. Do not invent new recurring characters or locations without a story reason.
 """
     episode = make_json(system, user)
     if not isinstance(episode.get("scenes"), list) or not episode["scenes"]:
@@ -296,6 +296,7 @@ def render_previs(project: dict[str, Any], episode_path: Path):
         "episode": episode,
         "aspect_ratio": project.get("aspect_ratio", "9:16"),
         "locations": project.get("locations", []),
+        "characters": project.get("characters", []),
     })
     script = ROOT / "blender" / "render_previs.py"
     proc = subprocess.run([blender, "--background", "--python", str(script), "--", "--manifest", str(manifest), "--output", str(out)],
@@ -682,7 +683,7 @@ async def chat(data: ChatRequest):
             "You have controlled production tools. Use them when the user asks you to inspect the current project, "
             "plan its series, draft an episode screenplay, render an episode preview, or check a job. "
             "Never claim a task is complete merely because it was queued. Explain the returned job state. "
-            "Do not pretend final voice generation, music production, final quality character animation or social publishing exists yet."
+            "Do not pretend final voice generation, music production, full-body deforming character animation, lip-sync or social publishing exists yet. The current renderer supports lightweight rigged previs characters and a limited action library."
             + context
         )
         messages = [{"role": "system", "content": system}]

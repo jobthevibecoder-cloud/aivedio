@@ -15,9 +15,11 @@ This is the first MVP foundation:
 - Story-to-series planning and episode screenplay/shot breakdown.
 - Project manifests and checkpointed production jobs.
 - Blender availability detection and a low-poly previs renderer with reusable procedural home, gym, shop, school, office, medical, street, warehouse and generic-interior sets.
+- Reusable cast profiles with stable skin, hair, wardrobe and accessory choices; lightweight humanoid armatures; and keyframed blocking actions for talk, listen, walk, wave, point, sit, reach and react.
+- Per-shot performance cues linked to each visible character, including facial intent, gaze and action intensity.
 - FFmpeg-based assembly helpers and optional local speech tooling.
 
-The first release is deliberately a **planning + previs vertical slice**, not a claim that a single prompt already produces broadcast-quality animation. Advanced character rigging, lip-sync, high-quality generative video, music licensing and social publishing will be added as separate engines.
+This remains a **planning + previs vertical slice**, not a claim that a single prompt already produces broadcast-quality animation. The character rigs are lightweight rigid-part rigs for blocking; deforming skin weights, detailed fingers, phoneme lip-sync, motion capture, high-quality generative video, music licensing and social publishing remain future engines.
 
 ## Start on Kaggle
 
