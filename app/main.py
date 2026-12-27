@@ -649,36 +649,95 @@ AGENT_TOOL_DEFINITIONS = [
       "description": "Queue Blender to render a low-poly animated previs for an episode that has a screenplay.",
       "parameters": {"type": "object", "properties": {"episode_number": {"type": "integer", "minimum": 1, "maximum": 30}}, "required": ["episode_number"], "additionalProperties": False}}},
     {"type": "function", "function": {"name": "inspect_scene_workspace",
-      "description": "Inspect custom scene builds and the reusable 3D asset library for the current production. Use before modifying a previously built scene or reusing assets.",
+      "description": "Inspect custom scene builds and reusable assets for the current production.",
       "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
     {"type": "function", "function": {"name": "inspect_scene_build",
-      "description": "Read the complete validated scene specification and latest build/vision-review result for a scene. Use before revising an existing scene.",
+      "description": "Read a full saved scene specification and its build/visual-review result. Use before revising.",
       "parameters": {"type": "object", "properties": {"scene_id": {"type": "string"}}, "required": ["scene_id"], "additionalProperties": False}}},
     {"type": "function", "function": {"name": "build_scene",
-      "description": "Design and queue a custom 3D scene or asset in Blender. Invent story-specific props from the creative brief. Build assets from supported geometry components and materials; never generate or execute Python or shell code. Include the complete object component specifications. You may reuse asset IDs from inspect_scene_workspace.",
-      "parameters": {"type": "object", "properties": {
-        "title": {"type": "string"}, "creative_brief": {"type": "string"},
-        "environment": {"type": "object", "properties": {"name": {"type": "string"}, "environment_type": {"type": "string", "enum": ["home","gym","shop","school","office","medical","street","warehouse","interior"]}, "description": {"type": "string"}, "lighting_mood": {"type": "string"}, "reusable_elements": {"type": "array", "items": {"type": "string"}}}, "required": ["name","environment_type","description","lighting_mood"], "additionalProperties": False},
-        "assets": {"type": "array", "minItems": 1, "maxItems": 36, "items": {"type": "object", "properties": {
-          "name": {"type": "string"}, "description": {"type": "string"}, "position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "rotation": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
-          "components": {"type": "array", "minItems": 1, "maxItems": 40, "items": {"type": "object", "properties": {
-            "name": {"type": "string"}, "primitive": {"type": "string", "enum": ["cube","sphere","cylinder","cone","torus","plane","text","mesh"]}, "position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "rotation": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "scale": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "dimensions": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "radius": {"type": "number"}, "depth": {"type": "number"}, "minor_radius": {"type": "number"}, "bevel": {"type": "number"}, "body": {"type": "string"}, "font_size": {"type": "number"},
-            "material": {"type": "object", "properties": {"color": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}]}, "roughness": {"type": "number"}, "metallic": {"type": "number"}, "emission": {"type": "number"}}, "additionalProperties": False},
-            "vertices": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}}, "faces": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}}
-          }, "required": ["name","primitive"], "additionalProperties": False}}
-        }, "required": ["name","components"], "additionalProperties": False}},
-        "camera": {"type": "object", "properties": {"position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "target": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "lens": {"type": "number"}}, "additionalProperties": False},
-        "reuse_assets": {"type": "array", "items": {"oneOf": [{"type": "string"}, {"type": "object", "properties": {"asset_id": {"type": "string"}, "position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "rotation": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}}, "required": ["asset_id"], "additionalProperties": False}]}
-      }, "required": ["title","creative_brief","environment","assets"], "additionalProperties": False}}},
+      "description": "Design new props or a complete 3D scene. Use supported primitive components or bounded custom meshes, assign materials and transforms, then queue the trusted Blender builder. Never generate or execute Python or shell code. You may reuse asset IDs from inspect_scene_workspace.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "title": {"type": "string"},
+          "creative_brief": {"type": "string"},
+          "environment": {
+            "type": "object",
+            "properties": {
+              "name": {"type": "string"},
+              "environment_type": {"type": "string", "enum": ["home", "gym", "shop", "school", "office", "medical", "street", "warehouse", "interior"]},
+              "description": {"type": "string"},
+              "lighting_mood": {"type": "string"},
+              "reusable_elements": {"type": "array", "items": {"type": "string"}}
+            },
+            "required": ["name", "environment_type", "description", "lighting_mood"],
+            "additionalProperties": False
+          },
+          "assets": {
+            "type": "array", "minItems": 1, "maxItems": 36,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {"type": "string"},
+                "description": {"type": "string"},
+                "position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                "rotation": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                "components": {
+                  "type": "array", "minItems": 1, "maxItems": 40,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {"type": "string"},
+                      "primitive": {"type": "string", "enum": ["cube", "sphere", "cylinder", "cone", "torus", "plane", "text", "mesh"]},
+                      "position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                      "rotation": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                      "scale": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                      "dimensions": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                      "radius": {"type": "number"},
+                      "depth": {"type": "number"},
+                      "minor_radius": {"type": "number"},
+                      "bevel": {"type": "number"},
+                      "body": {"type": "string"},
+                      "font_size": {"type": "number"},
+                      "material": {"type": "object"},
+                      "vertices": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
+                      "faces": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}}
+                    },
+                    "required": ["name", "primitive"],
+                    "additionalProperties": False
+                  }
+                }
+              },
+              "required": ["name", "components"],
+              "additionalProperties": False
+            }
+          },
+          "camera": {"type": "object"},
+          "reuse_assets": {"type": "array", "items": {"type": "string"}}
+        },
+        "required": ["title", "creative_brief", "environment", "assets"],
+        "additionalProperties": False
+      }
+    }},
     {"type": "function", "function": {"name": "revise_scene",
-      "description": "Revise an existing custom scene. Inspect the workspace first. Replace named assets using complete replacement asset specifications, add new assets, remove named assets, and optionally change environment or camera.",
-      "parameters": {"type": "object", "properties": {
-        "scene_id": {"type": "string"}, "revision_instruction": {"type": "string"}, "title": {"type": "string"}, "creative_brief": {"type": "string"},
-        "environment": {"type": "object"}, "camera": {"type": "object"},
-        "replace_assets": {"type": "array", "items": {"type": "object"}},
-        "add_assets": {"type": "array", "items": {"type": "object"}},
-        "remove_asset_names": {"type": "array", "items": {"type": "string"}}
-      }, "required": ["scene_id","revision_instruction"], "additionalProperties": False}}},
+      "description": "Revise an existing custom scene by adding, replacing or removing assets, or changing the environment or camera. Inspect the scene first.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "scene_id": {"type": "string"},
+          "revision_instruction": {"type": "string"},
+          "title": {"type": "string"},
+          "creative_brief": {"type": "string"},
+          "environment": {"type": "object"},
+          "camera": {"type": "object"},
+          "replace_assets": {"type": "array", "items": {"type": "object"}},
+          "add_assets": {"type": "array", "items": {"type": "object"}},
+          "remove_asset_names": {"type": "array", "items": {"type": "string"}}
+        },
+        "required": ["scene_id", "revision_instruction"],
+        "additionalProperties": False
+      }
+    }},
     {"type": "function", "function": {"name": "get_job_status",
       "description": "Read the progress and latest messages for a production job.",
       "parameters": {"type": "object", "properties": {"job_id": {"type": "string"}}, "required": ["job_id"], "additionalProperties": False}}},
