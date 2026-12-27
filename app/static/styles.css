@@ -20,3 +20,8 @@
 .library-item{border:1px solid #2d3d59;background:#0d1728;border-radius:7px;padding:8px}
 .library-item b{display:block;font-size:9px;color:#c7d3e9}
 .library-item small{display:block;color:#74839d;font-size:8px;line-height:1.4;margin-top:4px}
+
+.project-head-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.primary-action{background:linear-gradient(110deg,#b6c4ff,#8196f1);border:0;border-radius:8px;color:#101a35;font-weight:700;padding:10px 13px;font-size:9px;white-space:nowrap}
+.primary-action:disabled{opacity:.5;cursor:wait}
+.episode-link{display:inline-flex;align-items:center;color:#b7c5ff;font-size:9px;text-decoration:underline;text-underline-offset:3px;padding:7px 2px}
