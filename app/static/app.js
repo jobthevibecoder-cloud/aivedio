@@ -122,7 +122,28 @@ function watch(id){
  },1500)
 }
 function downloadProject(){if(activeProject)window.location.href="/api/projects/"+activeProject.id+"/download"}
-function addMessage(role,text){const n=document.createElement("div");n.className="bubble "+role;n.textContent=text;$("messages").appendChild(n);$("messages").scrollTop=$("messages").scrollHeight}
-async function sendChat(){const text=$("chatInput").value.trim();if(!text)return;$("chatInput").value="";addMessage("user",text);$("send").disabled=true;try{const result=await api("/api/chat",{method:"POST",body:JSON.stringify({project_id:activeProject?.id||null,message:text,history})});addMessage("assistant",result.reply);if(result.jobs?.length){watch(result.jobs[0].id);log("Producer queued "+result.jobs.length+" production job(s).")}history.push({role:"user",content:text},{role:"assistant",content:result.reply});history=history.slice(-12)}catch(e){addMessage("assistant","I could not complete that request: "+e.message)}finally{$("send").disabled=false}}
+function addMessage(role,text){const n=document.createElement("div");n.className="bubble "+role;n.textContent=text;$("messages").appendChild(n);$("messages").scrollTop=$("messages").scrollHeight;return n}
+async function sendChat(){
+ const text=$("chatInput").value.trim();if(!text)return;
+ $("chatInput").value="";addMessage("user",text);$("send").disabled=true;
+ log("PRODUCER STEP 1 — Received your instruction. Reading the current production context and available tools.");
+ const pending=addMessage("assistant","Reading your instruction and checking the current production context…");
+ let waited=0;
+ const heartbeat=setInterval(()=>{
+  waited+=10;
+  if(pending?.isConnected)pending.textContent="The Producer is waiting for the NVIDIA response ("+waited+"s). No new action has been queued yet.";
+  log("PRODUCER WAIT — The request is still awaiting the remote model response. Kaggle CPU usage may remain low.");
+ },10000);
+ try{
+  const result=await api("/api/chat",{method:"POST",body:JSON.stringify({project_id:activeProject?.id||null,message:text,history})});
+  clearInterval(heartbeat);
+  pending.textContent=result.reply||"Producer response received.";
+  log("PRODUCER STEP 2 — Response received from the model.");
+  if(result.jobs?.length){watch(result.jobs[0].id);log("PRODUCER STEP 3 — Queued "+result.jobs.length+" production job(s).")}
+  else log("PRODUCER — No background production job was requested by this response.");
+  history.push({role:"user",content:text},{role:"assistant",content:result.reply});history=history.slice(-12);
+ }catch(e){clearInterval(heartbeat);pending.textContent="I could not complete that request: "+e.message;log("PRODUCER ERROR — "+e.message)}
+ finally{$("send").disabled=false}
+}
 async function refreshTrends(){$("trendItems").textContent="Fetching current story signals…";$("trendRefresh").disabled=true;try{const data=await api("/api/trends?geo=KE");$("trendItems").innerHTML="";data.items.forEach(item=>{const b=document.createElement("button");b.textContent=item.title;b.title=item.published||"";b.onclick=()=>{$("story").value="Develop an original "+$("genre").value.toLowerCase()+" short drama inspired by this current topic: "+item.title+". Create fictional characters, a fresh premise and an emotionally engaging episode arc. Do not copy any article or existing film."; $("count").textContent=$("story").value.length+" / 12,000";toast("Trend selected. Build an original fictional story from it.")};$("trendItems").appendChild(b)});log("Loaded "+data.items.length+" Google Trends signals.");}catch(e){$("trendItems").textContent=e.message}finally{$("trendRefresh").disabled=false}}
 $("downloadProject")?.addEventListener("click",downloadProject);$("createBtn").onclick=createPlan;$("produceAll")?.addEventListener("click",startFullProduction);$("send").onclick=sendChat;$("chatInput").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();sendChat()}});$("story").addEventListener("input",()=>$("count").textContent=$("story").value.length+" / 12,000");$("newBtn").onclick=switchToBrief;$("newBrief").onclick=switchToBrief;$("refreshBtn").onclick=status;$("projectRefresh").onclick=()=>activeProject&&openProject(activeProject.id);$("trendRefresh").onclick=refreshTrends;document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>setMode(b.dataset.mode));status();projectList();
