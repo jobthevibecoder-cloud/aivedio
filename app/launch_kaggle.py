@@ -3,20 +3,25 @@ from __future__ import annotations
 import json
 import os
 import secrets as token_secrets
+import stat
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import uvicorn
-from pyngrok import ngrok
+from pyngrok import conf, ngrok
 
 
-def read_credentials():
-    home = Path(os.getenv(
+def runtime_home() -> Path:
+    return Path(os.getenv(
         "VIDEO_PRODUCER_HOME",
         "/kaggle/working/.video_producer" if Path("/kaggle/working").exists() else str(Path.home() / ".video_producer")
     ))
+
+
+def read_credentials():
     saved = {}
     try:
-        saved = json.loads((home / "secrets.json").read_text(encoding="utf-8"))
+        saved = json.loads((runtime_home() / "secrets.json").read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         pass
     return {
@@ -32,15 +37,37 @@ def main():
     if not values["ngrok_authtoken"]:
         raise SystemExit("ngrok token missing. Re-run the notebook and enter it at the hidden prompt.")
 
+    # Keep the ngrok config beside the runtime secrets, isolated from stale user-level configs.
+    home = runtime_home()
+    home.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(home, stat.S_IRWXU)
+    except OSError:
+        pass
+    ngrok_config = conf.PyngrokConfig(
+        config_path=str(home / "ngrok.yml"),
+        config_version="3",
+    )
+
     # A fresh password protects the public ngrok tunnel from unauthorised visitors.
     workspace_password = token_secrets.token_urlsafe(18)
     os.environ["VIDEO_PRODUCER_PASSWORD"] = workspace_password
 
-    ngrok.set_auth_token(values["ngrok_authtoken"])
+    ngrok.set_auth_token(values["ngrok_authtoken"], pyngrok_config=ngrok_config)
+    try:
+        os.chmod(ngrok_config.config_path, stat.S_IRUSR | stat.S_IWUSR)
+    except OSError:
+        pass
+
     port = int(os.getenv("PORT", "8000"))
-    tunnel = ngrok.connect(port, bind_tls=True)
-    public_url = tunnel.public_url.replace("http://", "https://", 1)
-    from urllib.parse import urlsplit
+    # pyngrok's v3 endpoint API expects an upstream and bindings. The legacy
+    # bind_tls option is translated to "schemes", which v3 endpoints reject.
+    tunnel = ngrok.connect(
+        upstream={"url": f"http://127.0.0.1:{port}"},
+        bindings=["public"],
+        pyngrok_config=ngrok_config,
+    )
+    public_url = tunnel.public_url
     os.environ["VIDEO_PRODUCER_ALLOWED_HOST"] = urlsplit(public_url).hostname or ""
 
     print("\n" + "=" * 68)
