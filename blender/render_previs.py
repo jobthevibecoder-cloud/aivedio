@@ -325,8 +325,11 @@ def apply_shot_interactions(shot, actors, props, frames):
             continue
         action = str(item.get("action") or "pick_up").lower().replace("-", "_").replace(" ", "_")
         side = "L" if str(item.get("hand") or "R").upper().startswith("L") else "R"
-        start = max(1, min(frames - 1, int(item.get("start_frame", max(2, frames // 3)))))
-        end = max(start + 1, min(frames, int(item.get("end_frame", max(start + 1, frames * 2 // 3)))))
+        try:
+            start = max(1, min(frames - 1, int(item.get("start_frame", max(2, frames // 3)))))
+            end = max(start + 1, min(frames, int(item.get("end_frame", max(start + 1, frames * 2 // 3)))))
+        except (TypeError, ValueError):
+            continue
         rest = _safe_position(item.get("rest_position"), tuple(prop.location))
         prop.location = rest
         prop.keyframe_insert(data_path="location", frame=1)
@@ -340,9 +343,19 @@ def apply_shot_interactions(shot, actors, props, frames):
             hand_point = _hand_world_position(actor, side, start)
             prop.location = hand_point
             prop.keyframe_insert(data_path="location", frame=start)
-            # Sample the hand pose during the hold so the prop follows the animated character.
-            for frame in range(start + 1, end + 1, max(1, (end - start) // 6)):
-                prop.location = _hand_world_position(actor, side, frame)
+            # On a handoff, keep the prop in the giver's hand until transfer_frame,
+            # then sample the receiver's hand for the remainder of the shot.
+            receiver_name = str(item.get("to_character") or "").casefold()
+            receiver = actors.get(receiver_name)
+            if receiver is None and receiver_name:
+                receiver = next((value for key, value in actors.items()
+                                 if receiver_name in key or key in receiver_name), None)
+            transfer_frame = max(start + 1, min(end, int(item.get("transfer_frame", (start + end) // 2))))
+            sample_frames = sorted(set(list(range(start + 1, end + 1, max(1, (end - start) // 6))) + [end, transfer_frame]))
+            for frame in sample_frames:
+                current_actor = receiver if action == "hand_over" and receiver is not None and frame >= transfer_frame else actor
+                current_side = str(item.get("to_hand") or side) if current_actor is receiver else side
+                prop.location = _hand_world_position(current_actor, current_side, frame)
                 prop.keyframe_insert(data_path="location", frame=frame)
             if action == "put_down":
                 scene.frame_set(end)
