@@ -7,6 +7,10 @@ An agentic short-drama and animation production workspace designed to run on **K
 This is the first MVP foundation:
 - Kaggle bootstrap notebook with hidden API-key prompts (no Kaggle Secrets required).
 - FastAPI browser workspace with chat, project creation and live job progress.
+- NVIDIA tool-calling agent for project inspection, series planning, screenplay drafting and Blender previs jobs.
+- Official MCP Streamable HTTP endpoint at `/mcp/` with production tools.
+- Protected workspace login (temporary password printed once by the Kaggle launcher).
+- In-browser MP4 preview playback and downloadable project ZIP exports.
 - NVIDIA OpenAI-compatible API adapter with configurable model IDs.
 - Story-to-series planning and episode screenplay/shot breakdown.
 - Project manifests and checkpointed production jobs.
@@ -27,7 +31,7 @@ The credentials are written only to /kaggle/working/.video_producer/secrets.json
 
 ## Local development
 
-Python 3.10+ is recommended.
+Python 3.11+ is required by the current official MCP Python SDK.
 
     python -m venv .venv
     pip install -r requirements.txt
@@ -38,7 +42,7 @@ Set NVIDIA_API_KEY and optionally NVIDIA_MODEL in your environment before launch
 ## Security notes
 
 - Never commit API keys, ngrok tokens, .env files, runtime state, project renders or user-generated assets.
-- The workspace is exposed through a public ngrok URL. Treat the URL as a bearer link and do not share it.
+- The workspace is exposed through a public ngrok URL and protected by HTTP Basic authentication. Keep the temporary login and tunnel URL private.
 - The MVP does not expose a shell, arbitrary Python execution, or unrestricted Blender console to the model.
 - Social publishing is not enabled in this release.
 

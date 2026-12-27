@@ -40,6 +40,8 @@ def main():
     port = int(os.getenv("PORT", "8000"))
     tunnel = ngrok.connect(port, bind_tls=True)
     public_url = tunnel.public_url.replace("http://", "https://", 1)
+    from urllib.parse import urlsplit
+    os.environ["VIDEO_PRODUCER_ALLOWED_HOST"] = urlsplit(public_url).hostname or ""
 
     print("\n" + "=" * 68)
     print("AI VIDEO PRODUCER STUDIO IS READY")

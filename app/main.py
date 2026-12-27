@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import zipfile
+from contextlib import asynccontextmanager
 import hmac
 import json
 import os
@@ -22,6 +24,8 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 from openai import OpenAI
 from pydantic import BaseModel, Field
+from mcp.server import MCPServer
+from mcp.server.transport_security import TransportSecuritySettings
 
 ROOT = Path(__file__).resolve().parents[1]
 HOME = Path(os.getenv("VIDEO_PRODUCER_HOME", "/kaggle/working/.video_producer" if Path("/kaggle/working").exists() else str(Path.home() / ".video_producer")))
@@ -266,6 +270,7 @@ async def run_job(job: dict[str, Any]):
                 raise ValueError("Draft the episode screenplay first.")
             update_job(job, "running", 10, "Starting Blender", "Launching Blender in background mode on Kaggle.")
             result = await asyncio.to_thread(render_previs, project, episode_path)
+            result = record_preview(project, int(job["episode_number"]), result)
             update_job(job, "completed", 100, "Previs ready", "Blender previs video assembled.", result)
         else:
             raise ValueError("Unknown production job.")
@@ -301,7 +306,25 @@ def render_previs(project: dict[str, Any], episode_path: Path):
     merge = subprocess.run([ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(concat), "-c", "copy", str(video)],
                            capture_output=True, text=True, timeout=900)
     if merge.returncode: raise RuntimeError((merge.stderr or merge.stdout)[-3000:] or "FFmpeg failed.")
-    return {"video": str(video), "size_bytes": video.stat().st_size, "clips": len(clips)}
+    return {"video": str(video), "relative_path": video.relative_to(project_path(project["id"])).as_posix(),
+            "size_bytes": video.stat().st_size, "clips": len(clips)}
+
+def record_preview(project: dict[str, Any], number: int, result: dict[str, Any]):
+    previews = project.get("previews", [])
+    preview = {
+        "episode_number": number,
+        "media_url": "/api/projects/" + project["id"] + "/media/" + result["relative_path"],
+        "relative_path": result["relative_path"],
+        "size_bytes": result["size_bytes"],
+        "clips": result["clips"],
+        "created_at": utc(),
+    }
+    previews = [item for item in previews if int(item.get("episode_number", 0)) != number]
+    previews.append(preview)
+    project["previews"] = sorted(previews, key=lambda x: int(x.get("episode_number", 0)))
+    save_project(project)
+    result["media_url"] = preview["media_url"]
+    return result
 
 def engine_status():
     try:
@@ -340,6 +363,99 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=8000)
     history: list[dict[str, str]] = Field(default_factory=list)
 
+AGENT_TOOL_DEFINITIONS = [
+    {"type": "function", "function": {"name": "inspect_current_production",
+      "description": "Read the current production bible, episode outlines, cast, locations and progress.",
+      "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "plan_series",
+      "description": "Queue the AI showrunner to build the series bible, characters, locations and episode outlines.",
+      "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "draft_episode_screenplay",
+      "description": "Queue the full screenplay and storyboard shot list for one outlined episode.",
+      "parameters": {"type": "object", "properties": {"episode_number": {"type": "integer", "minimum": 1, "maximum": 30}}, "required": ["episode_number"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "render_episode_previs",
+      "description": "Queue Blender to render a low-poly animated previs for an episode that has a screenplay.",
+      "parameters": {"type": "object", "properties": {"episode_number": {"type": "integer", "minimum": 1, "maximum": 30}}, "required": ["episode_number"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "get_job_status",
+      "description": "Read the progress and latest messages for a production job.",
+      "parameters": {"type": "object", "properties": {"job_id": {"type": "string"}}, "required": ["job_id"], "additionalProperties": False}}},
+]
+
+mcp_server = MCPServer("AI Video Producer Studio", version="0.2.0")
+
+@mcp_server.tool()
+def mcp_runtime_status() -> str:
+    """Return Kaggle GPU, Blender and FFmpeg availability."""
+    return json.dumps(engine_status(), ensure_ascii=False)
+
+@mcp_server.tool()
+def mcp_list_productions() -> str:
+    """List saved production projects."""
+    return json.dumps(list_projects(), ensure_ascii=False)
+
+@mcp_server.tool()
+def mcp_inspect_production(project_id: str) -> str:
+    """Read one production's brief, series bible, cast, locations and episode status."""
+    return json.dumps(load_project(project_id), ensure_ascii=False)
+
+@mcp_server.tool()
+def mcp_plan_series(project_id: str) -> str:
+    """Generate and save a series bible and episode outlines for a production."""
+    project = load_project(project_id)
+    plan = create_series_plan(project)
+    project["title"] = plan.get("title") or project["title"]
+    project["plan"] = plan
+    project["series_bible"] = plan.get("series_bible", {})
+    project["characters"] = plan.get("characters", [])
+    project["locations"] = plan.get("locations", [])
+    project["episodes"] = [
+        {"number": int(ep.get("number", i + 1)), "title": ep.get("title", f"Episode {i+1}"),
+         "status": "outlined", "logline": ep.get("logline", ""), "cliffhanger": ep.get("cliffhanger", "")}
+        for i, ep in enumerate(plan.get("episodes", []))
+    ]
+    project["status"] = "planned"
+    save_project(project)
+    return json.dumps({"status": "planned", "project_id": project_id, "episode_count": len(project["episodes"])})
+
+@mcp_server.tool()
+def mcp_draft_episode_screenplay(project_id: str, episode_number: int) -> str:
+    """Write and save one episode's screenplay, dialogue and storyboard."""
+    if not 1 <= episode_number <= 30:
+        raise ValueError("Episode number must be between 1 and 30.")
+    project = load_project(project_id)
+    screenplay = create_episode(project, episode_number)
+    path = save_episode(project, episode_number, screenplay)
+    return json.dumps({"status": "scripted", "episode_number": episode_number,
+                       "scene_count": len(screenplay.get("scenes", [])),
+                       "file": str(path.relative_to(project_path(project_id)))})
+
+@mcp_server.tool()
+def mcp_render_episode_previs(project_id: str, episode_number: int) -> str:
+    """Render and save a low-poly Blender previs for a scripted episode."""
+    project = load_project(project_id)
+    episode_path = project_path(project_id) / "episodes" / f"episode_{episode_number:02d}.json"
+    if not episode_path.exists():
+        raise ValueError("Draft the episode screenplay first.")
+    result = render_previs(project, episode_path)
+    result = record_preview(project, episode_number, result)
+    return json.dumps({"status": "rendered", **result}, ensure_ascii=False)
+
+@mcp_server.tool()
+def mcp_read_episode_screenplay(project_id: str, episode_number: int) -> str:
+    """Read the saved screenplay and shot breakdown for one episode."""
+    path = project_path(project_id) / "episodes" / f"episode_{episode_number:02d}.json"
+    if not path.exists():
+        raise FileNotFoundError("Episode screenplay not found.")
+    return path.read_text(encoding="utf-8")
+
+@mcp_server.tool()
+def mcp_list_production_skills() -> str:
+    """List available production department skill instructions."""
+    skills = []
+    for path in sorted((ROOT / "skills").glob("*/SKILL.md")):
+        skills.append({"name": path.parent.name, "instructions": path.read_text(encoding="utf-8")})
+    return json.dumps(skills, ensure_ascii=False)
+
 class WorkspacePasswordGate(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         password = os.getenv("VIDEO_PRODUCER_PASSWORD", "")
@@ -355,7 +471,18 @@ class WorkspacePasswordGate(BaseHTTPMiddleware):
             )
         return await call_next(request)
 
-app = FastAPI(title="AI Video Producer Studio", version="0.1.1")
+@asynccontextmanager
+async def app_lifespan(application):
+    async with mcp_server.session_manager.run():
+        yield
+
+allowed_host = os.getenv("VIDEO_PRODUCER_ALLOWED_HOST", "").strip()
+if allowed_host:
+    mcp_transport_security = TransportSecuritySettings(allowed_hosts=[allowed_host, allowed_host + ":*"])
+else:
+    mcp_transport_security = TransportSecuritySettings(allowed_hosts=["localhost:*", "127.0.0.1:*"])
+
+app = FastAPI(title="AI Video Producer Studio", version="0.2.0", lifespan=app_lifespan)
 app.add_middleware(WorkspacePasswordGate)
 STATIC = ROOT / "app" / "static"
 app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
@@ -452,28 +579,152 @@ def exports(project_id: str):
         return {"renders": [{"name": p.name, "path": str(p), "size_bytes": p.stat().st_size} for p in root.glob("renders/**/*.mp4")]}
     except ValueError: raise HTTPException(404, "Project not found.")
 
+@app.get("/api/projects/{project_id}/media/{relative_path:path}")
+def project_media(project_id: str, relative_path: str):
+    try:
+        root = project_path(project_id).resolve()
+        candidate = (root / relative_path).resolve()
+        candidate.relative_to(root)
+        allowed = {".mp4", ".png", ".jpg", ".jpeg", ".wav", ".mp3", ".srt", ".vtt", ".blend"}
+        if not candidate.is_file() or candidate.suffix.lower() not in allowed:
+            raise HTTPException(404, "Media file not found.")
+        return FileResponse(candidate)
+    except (ValueError, FileNotFoundError):
+        raise HTTPException(404, "Media file not found.")
+
+@app.get("/api/projects/{project_id}/download")
+def download_project(project_id: str):
+    try:
+        root = project_path(project_id).resolve()
+        if not root.is_dir():
+            raise HTTPException(404, "Project not found.")
+        archive_path = EXPORTS / (project_id + ".zip")
+        archive_path.parent.mkdir(parents=True, exist_ok=True)
+        included = {".json", ".mp4", ".wav", ".mp3", ".srt", ".vtt", ".png", ".jpg", ".jpeg", ".blend", ".txt"}
+        with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=5) as archive:
+            for path in root.rglob("*"):
+                if not path.is_file() or path.is_symlink():
+                    continue
+                relative = path.relative_to(root)
+                if any(part.startswith("shot_") for part in relative.parts):
+                    continue
+                if path.suffix.lower() in included:
+                    archive.write(path, relative.as_posix())
+        return FileResponse(archive_path, filename=project_id + "-production.zip", media_type="application/zip")
+    except (ValueError, FileNotFoundError):
+        raise HTTPException(404, "Project not found.")
+
 @app.get("/api/trends")
 def trends(geo: str = "KE"):
     try:
         return {"items": trend_items(geo), "geo": geo.upper(), "note": "Trend signals are inspiration, not proof of social-media virality."}
     except Exception as exc: raise HTTPException(502, "Trend source unavailable: " + str(exc)[:250])
 
+def execute_agent_tool(name: str, arguments: dict[str, Any], project_id: str) -> dict[str, Any]:
+    project = load_project(project_id)
+    if name == "inspect_current_production":
+        return {
+            "project_id": project_id, "title": project["title"], "status": project.get("status"),
+            "episode_count": project["episode_count"], "series_bible": project.get("series_bible"),
+            "characters": project.get("characters", []), "locations": project.get("locations", []),
+            "episodes": project.get("episodes", []), "previews": project.get("previews", []),
+        }
+    if name == "plan_series":
+        job = start_job(project_id, "series_plan")
+        return {"queued": True, "job": job, "message": "Series planning has been queued."}
+    if name == "draft_episode_screenplay":
+        number = int(arguments.get("episode_number", 0))
+        if not 1 <= number <= project["episode_count"]:
+            raise ValueError("Episode number is outside this production's episode range.")
+        job = start_job(project_id, "episode_draft", number)
+        return {"queued": True, "job": job, "message": f"Episode {number} screenplay has been queued."}
+    if name == "render_episode_previs":
+        number = int(arguments.get("episode_number", 0))
+        if not 1 <= number <= project["episode_count"]:
+            raise ValueError("Episode number is outside this production's episode range.")
+        episode_path = project_path(project_id) / "episodes" / f"episode_{number:02d}.json"
+        if not episode_path.exists():
+            raise ValueError("Draft the episode screenplay before rendering its previs.")
+        job = start_job(project_id, "previs", number)
+        return {"queued": True, "job": job, "message": f"Blender previs for episode {number} has been queued."}
+    if name == "get_job_status":
+        job_id = str(arguments.get("job_id", ""))
+        job = JOBS.get(job_id)
+        if not job:
+            path = STATE / "jobs" / (job_id + ".json")
+            if path.exists():
+                job = json.loads(path.read_text(encoding="utf-8"))
+        if not job or job.get("project_id") != project_id:
+            raise ValueError("Job not found for the current production.")
+        return job
+    raise ValueError("Unknown or unavailable producer tool: " + name)
+
 @app.post("/api/chat")
-def chat(data: ChatRequest):
+async def chat(data: ChatRequest):
     try:
         context = ""
+        project = None
         if data.project_id:
             project = load_project(data.project_id)
-            context = "\nCurrent production: " + project["title"] + "; genre: " + project["genre"] + "; episodes: " + str(project["episode_count"]) + ".\nBrief: " + project["story"][:4000]
-            if project.get("plan"): context += "\nSeries bible: " + json.dumps(project["plan"].get("series_bible", {}), ensure_ascii=False)[:3000]
-        messages = [{"role": "system", "content": "You are Video Producer, an experienced AI showrunner and production coordinator. Give specific cinematic guidance. Do not claim that a job, render, upload or post happened unless the backend reports it. Use the dedicated Plan Series, Draft Episode and Render Previs controls to execute production stages." + context}]
-        for m in data.history[-10:]:
-            if m.get("role") in ("user", "assistant"): messages.append({"role": m["role"], "content": m.get("content", "")[:3000]})
+            context = (
+                "\nCURRENT PRODUCTION ID: " + data.project_id +
+                "\nCurrent production: " + project["title"] + "; genre: " + project["genre"] +
+                "; episodes: " + str(project["episode_count"]) + ".\nBrief: " + project["story"][:4000]
+            )
+            if project.get("plan"):
+                context += "\nSeries bible: " + json.dumps(project["plan"].get("series_bible", {}), ensure_ascii=False)[:3000]
+        system = (
+            "You are Video Producer, an experienced AI showrunner and production coordinator. "
+            "You have controlled production tools. Use them when the user asks you to inspect the current project, "
+            "plan its series, draft an episode screenplay, render an episode preview, or check a job. "
+            "Never claim a task is complete merely because it was queued. Explain the returned job state. "
+            "Do not pretend final voice generation, music production, final quality character animation or social publishing exists yet."
+            + context
+        )
+        messages = [{"role": "system", "content": system}]
+        for item in data.history[-10:]:
+            if item.get("role") in ("user", "assistant"):
+                messages.append({"role": item["role"], "content": item.get("content", "")[:3000]})
         messages.append({"role": "user", "content": data.message})
-        response = llm().chat.completions.create(model=MODEL, messages=messages, temperature=0.55)
-        return {"reply": (response.choices[0].message.content or "").strip()}
-    except Exception as exc: raise HTTPException(502, "Producer request failed: " + str(exc)[:450])
+        client = llm()
+        jobs_started = []
+        for _ in range(4):
+            params = {"model": MODEL, "messages": messages, "temperature": 0.45}
+            if project:
+                params["tools"] = AGENT_TOOL_DEFINITIONS
+                params["tool_choice"] = "auto"
+            response = await asyncio.to_thread(lambda: client.chat.completions.create(**params))
+            assistant_message = response.choices[0].message
+            if not assistant_message.tool_calls:
+                return {"reply": (assistant_message.content or "").strip(), "jobs": jobs_started}
+            messages.append(assistant_message.model_dump(exclude_none=True))
+            for call in assistant_message.tool_calls:
+                try:
+                    arguments = json.loads(call.function.arguments or "{}")
+                    result = execute_agent_tool(call.function.name, arguments, data.project_id)
+                    if result.get("queued") and result.get("job"):
+                        jobs_started.append(result["job"])
+                except Exception as tool_error:
+                    result = {"error": str(tool_error)}
+                messages.append({
+                    "role": "tool", "tool_call_id": call.id,
+                    "content": json.dumps(result, ensure_ascii=False),
+                })
+        messages.append({"role": "system", "content": "Stop calling tools and summarise current outcomes and job IDs."})
+        response = await asyncio.to_thread(lambda: client.chat.completions.create(
+            model=MODEL, messages=messages, temperature=0.35
+        ))
+        return {"reply": (response.choices[0].message.content or "").strip(), "jobs": jobs_started}
+    except Exception as exc:
+        raise HTTPException(502, "Producer request failed: " + str(exc)[:450])
 
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("app.main:app", host="0.0.0.0", port=int(os.getenv("PORT", "8000")))
+
+# Mount MCP after the REST and UI routes so it cannot shadow them.
+mcp_http_app = mcp_server.streamable_http_app(
+    streamable_http_path="/",
+    transport_security=mcp_transport_security,
+)
+app.mount("/mcp", mcp_http_app)
